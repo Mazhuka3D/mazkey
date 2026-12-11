@@ -1,0 +1,21 @@
+# Byte-compiled / cache de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+ENV/
+
+# Salidas de PyInstaller e Inno Setup
+build/
+dist/
+installer/
+*.spec.bak
+
+# Archivos locales / sistema operativo
+config.json
+.DS_Store
+Thumbs.db
