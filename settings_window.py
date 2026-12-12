@@ -36,7 +36,8 @@ from key_renderer import rgba_to_qcolor
 
 APP_VERSION = "1.2.0-beta"
 DISCORD_INVITE_URL = "https://discord.gg/KaQ8VeV4zz"
-
+GITHUB_WEB_URL = "[https://mazhuka3d.github.io/mazkey/](https://mazhuka3d.github.io/mazkey/)"
+YOUTUBE_CHANNEL_URL = "[https://www.youtube.com/@Mazkey-oficial](https://www.youtube.com/@Mazkey-oficial)"
 
 def _detect_system_dark() -> bool:
     if sys.platform == "win32":
@@ -678,7 +679,7 @@ class SettingsWindow(QWidget):
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setWindowTitle("Mazkey")
-        self.resize(870, 700)
+        self.resize(870, 730)
 
         self._build_ui()
         self.load_from_config()
@@ -1629,12 +1630,36 @@ class SettingsWindow(QWidget):
 
         self.about_comm_grp = QGroupBox("Comunidad MazKey")
         comm_lay = QVBoxLayout(self.about_comm_grp)
-        self.about_comm_lbl = QLabel("Únete al servidor de Discord de MazKey:")
+        self.about_comm_lbl = QLabel("Accede al universo MazKey:")
         self.about_comm_lbl.setWordWrap(True)
-        self.discord_btn = QPushButton("Abrir Discord de MazKey")
+
+        comm_btns_lay = QHBoxLayout()
+        comm_btns_lay.setSpacing(8)
+
+        from PySide6.QtWidgets import QSizePolicy
+
+        self.discord_btn = QPushButton("Discord")
+        self.github_btn = QPushButton("GitHub")
+        self.youtube_btn = QPushButton("YouTube")
+
+        for btn in (self.discord_btn, self.github_btn, self.youtube_btn):
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
         self.discord_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(DISCORD_INVITE_URL)))
+        self.github_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://mazhuka3d.github.io/mazkey/"))
+        )
+        self.youtube_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://www.youtube.com/@Mazkey-oficial"))
+        )
+
+        comm_btns_lay.addWidget(self.discord_btn, 1)
+        comm_btns_lay.addWidget(self.github_btn, 1)
+        comm_btns_lay.addWidget(self.youtube_btn, 1)
+
         comm_lay.addWidget(self.about_comm_lbl)
-        comm_lay.addWidget(self.discord_btn)
+        comm_lay.addLayout(comm_btns_lay)
 
         layout.addWidget(self.about_dev_grp)
         layout.addWidget(self.about_comm_grp)
@@ -1882,9 +1907,13 @@ class SettingsWindow(QWidget):
         )
         self.about_comm_grp.setTitle(self._tr("about.community", "Comunidad MazKey", "MazKey Community"))
         self.about_comm_lbl.setText(
-            self._tr("about.discord_prompt", "Únete al servidor de Discord de MazKey:", "Join the MazKey Discord server:")
+            self._tr("about.discord_prompt", "Accede al universo MazKey:", "Access the MazKey universe:")
         )
-        self.discord_btn.setText(self._tr("about.open_discord", "Abrir Discord de MazKey", "Open MazKey Discord"))
+        self.discord_btn.setText(self._tr("about.open_discord", "Discord", "Discord"))
+        if hasattr(self, "github_btn"):
+            self.github_btn.setText(self._tr("about.open_github", "GitHub", "GitHub"))
+        if hasattr(self, "youtube_btn"):
+            self.youtube_btn.setText(self._tr("about.open_youtube", "YouTube", "YouTube"))
 
     def load_from_config(self) -> None:
         self._syncing_ui = True

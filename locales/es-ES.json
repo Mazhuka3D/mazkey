@@ -111,8 +111,10 @@
     "from_dev": "Sobre el Desarrollador",
     "dev_note": "Hola, soy Mazhuka y te presento Mazkey. Esta aplicación has sido creada con enfoque en fluidez visual, bajo consumo y personalización en tiempo real.\nPuedes encontrarme dando formación sobre el mundo del modelado 3d en YouTube, sólo tienes que buscarme 😉\nPara todo lo relacionado con Mazkey tienes más abajo un enlace a nuestra comunidad de Discord.",
     "community": "Comunidad MazKey",
-    "discord_prompt": "Únete al servidor de Discord de MazKey:",
-    "open_discord": "Abrir Discord de MazKey"
+    "discord_prompt": "Accede al universo MazKey:",
+    "open_discord": "Discord",
+    "open_github": "GitHub",
+    "open_youtube": "YouTube"
   },
   "keys": {
     "shift": "Shift",
