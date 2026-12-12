@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MazKey — On-screen keyboard &amp; mouse visualizer</title>
+  <meta name="description" content="MazKey is a lightweight, customizable, open-source (GPLv3) real-time on-screen keyboard and mouse visualizer for Windows and Linux X11." />
+  <style>
+    :root {
+      /* Paleta preset Mazhuka (#404040 / #212121 / #444444 / #F9D801) */
+      --bg-primary: #141518;
+      --bg-secondary: #1b1d21;
+      --bg-card: #22252b;
+      --mazhuka-top: #404040;
+      --mazhuka-bottom: #212121;
+      --mazhuka-border: #444444;
+      --mazhuka-text: #f9d801;
+      --well-dark: #101318;
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-key: #444444;
+      --border-silver: #8791a0;
+      --silver-bright: #e8eef6;
+      --text-primary: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --accent-yellow: #f9d801;
+      --accent-yellow-soft: rgba(249, 216, 1, 0.14);
+      --accent-yellow-border: rgba(249, 216, 1, 0.34);
+      --accent-blue: #3884ff;
+      --accent-blue-hover: #2563eb;
+      --accent-blue-glow: rgba(56, 132, 255, 0.28);
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --max-width: 1120px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-width);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Header / Navbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(20, 21, 24, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 70px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 1.2rem;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+
+    /* Tecla 'M' en el encabezado con gradiente diagonal invertido */
+    .key-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(315deg, var(--mazhuka-bottom) 0%, #525256 50%, var(--mazhuka-top) 100%);
+      border: 1.5px solid var(--mazhuka-border);
+      box-shadow: 0 3px 0 var(--well-dark), 0 6px 14px rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 1.15rem;
+      color: var(--mazhuka-text);
+      user-select: none;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.95rem;
+      color: var(--text-secondary);
+    }
+
+    .nav-links a:hover {
+      color: var(--text-primary);
+    }
+
+    /* Selector de idioma EN / ES */
+    .lang-switch {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-card);
+      border: 1px solid var(--border-key);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .lang-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .lang-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .lang-btn.active {
+      background: linear-gradient(315deg, var(--mazhuka-bottom) 0%, #525256 50%, var(--mazhuka-top) 100%);
+      color: var(--mazhuka-text);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 22px;
+      border-radius: var(--radius-md);
+      font-weight: 600;
+      font-size: 0.95rem;
+      transition: all 0.18s ease;
+      cursor: pointer;
+      border: 1px solid transparent;
+    }
+
+    .btn-nav {
+      padding: 9px 16px;
+    }
+
+    .btn-primary {
+      background-color: var(--accent-blue);
+      color: #ffffff;
+      box-shadow: 0 8px 24px var(--accent-blue-glow);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--accent-blue-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background-color: var(--bg-card);
+      color: var(--text-primary);
+      border-color: var(--border-key);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--border-silver);
+      background-color: #292d35;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 84px 0 68px;
+      text-align: center;
+      background:
+        radial-gradient(circle at 50% 0%, rgba(249, 216, 1, 0.08), transparent 45%),
+        radial-gradient(circle at 75% 15%, rgba(56, 132, 255, 0.10), transparent 50%);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--accent-yellow-soft);
+      color: var(--accent-yellow);
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 24px;
+      border: 1px solid var(--accent-yellow-border);
+    }
+
+    .hero h1 {
+      font-size: clamp(2.2rem, 5vw, 3.5rem);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      max-width: 820px;
+      margin: 0 auto 20px;
+    }
+
+    .hero p {
+      font-size: 1.12rem;
+      color: var(--text-secondary);
+      max-width: 680px;
+      margin: 0 auto 36px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 52px;
+    }
+
+    /* Live Preview Mockup */
+    .preview-box {
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-key);
+      border-radius: var(--radius-lg);
+      padding: 36px 28px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .preview-label {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+      margin-bottom: 26px;
+    }
+
+    /* Disposición de 5 teclas: 3 arriba y 2 centradas abajo (sin tablas) */
+    .key-styles-rows {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .key-styles-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 20px;
+      width: 100%;
+    }
+
+    .key-style-item {
+      flex: 0 1 285px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      text-align: left;
+    }
+
+    .key-style-slot {
+      width: 84px;
+      height: 76px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .key-style-name {
+      font-size: 1.04rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+
+    /* Gradiente diagonal invertido (bottom-right -> top-left) con colores Mazhuka */
+    .mazhuka-inv-grad {
+      background: linear-gradient(315deg, var(--mazhuka-bottom) 0%, #525256 50%, var(--mazhuka-top) 100%);
+    }
+
+    /* 1. PBT */
+    .cap-pbt {
+      position: relative;
+      width: 78px;
+      height: 72px;
+      border-radius: 10px;
+      background: var(--mazhuka-bottom);
+      box-shadow: 0 5px 12px rgba(0, 0, 0, 0.45);
+    }
+
+    .cap-pbt-top {
+      position: absolute;
+      top: 0;
+      left: 7px;
+      right: 7px;
+      height: 59px;
+      border-radius: 8px;
+      border: 2px solid var(--mazhuka-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.15rem;
+      color: var(--mazhuka-text);
+    }
+
+    /* 2. Portátil / Laptop */
+    .cap-laptop {
+      position: relative;
+      width: 82px;
+      height: 54px;
+      border-radius: 7px;
+      background: var(--mazhuka-bottom);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
+    }
+
+    .cap-laptop-top {
+      position: absolute;
+      top: 0;
+      left: 1.5px;
+      right: 1.5px;
+      height: 50px;
+      border-radius: 7px;
+      border: 2px solid var(--mazhuka-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.1rem;
+      color: var(--mazhuka-text);
+    }
+
+    /* 3. Bajo Perfil / Low Profile */
+    .cap-low-profile {
+      position: relative;
+      width: 80px;
+      height: 62px;
+      border-radius: 9px;
+      background: var(--mazhuka-bottom);
+      box-shadow: 0 5px 11px rgba(0, 0, 0, 0.42);
+    }
+
+    .cap-low-profile-top {
+      position: absolute;
+      top: 0;
+      left: 4px;
+      right: 4px;
+      height: 55px;
+      border-radius: 8px;
+      border: 2px solid var(--mazhuka-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.12rem;
+      color: var(--mazhuka-text);
+    }
+
+    /* 4. Simple */
+    .cap-simple {
+      width: 78px;
+      height: 52px;
+      border-radius: 8px;
+      border: 2px solid var(--mazhuka-border);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.38);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.12rem;
+      color: var(--mazhuka-text);
+    }
+
+    /* 5. Master Key */
+    .cap-master {
+      position: relative;
+      width: 74px;
+      height: 74px;
+      border-radius: 17px;
+      padding: 9px;
+      background: linear-gradient(315deg, var(--well-dark) 0%, #525b68 52%, var(--silver-bright) 100%);
+      border: 1.5px solid var(--mazhuka-border);
+      box-shadow: 0 5px 14px rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .cap-master-bezel {
+      width: 100%;
+      height: 100%;
+      border-radius: 12px;
+      padding: 4px;
+      background: linear-gradient(315deg, var(--silver-bright) 0%, #4d5562 50%, var(--well-dark) 100%);
+      border: 1.5px solid var(--mazhuka-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .cap-master-well {
+      width: 100%;
+      height: 100%;
+      border-radius: 9px;
+      box-shadow:
+        inset 2px 2.5px 4px rgba(0, 0, 0, 0.8),
+        inset -1px -1px 2px rgba(255, 255, 255, 0.16);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 1.35rem;
+      color: var(--mazhuka-text);
+      line-height: 1;
+    }
+
+    .preview-note-spacer {
+      height: 1.4em;
+    }
+
+    .preview-caption {
+      font-size: 0.98rem;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    /* Sections */
+    section {
+      padding: 72px 0;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .section-header {
+      text-align: center;
+      max-width: 660px;
+      margin: 0 auto 48px;
+    }
+
+    .section-header h2 {
+      font-size: 2rem;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      margin-bottom: 12px;
+    }
+
+    .section-header p {
+      color: var(--text-secondary);
+      font-size: 1.02rem;
+    }
+
+    /* Grids */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 20px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 24px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-key);
+      border-radius: var(--radius-lg);
+      padding: 26px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .card:hover {
+      border-color: var(--accent-yellow-border);
+      transform: translateY(-2px);
+    }
+
+    .card h3 {
+      font-size: 1.15rem;
+      margin-bottom: 10px;
+      color: var(--accent-yellow);
+    }
+
+    .card p {
+      color: var(--text-secondary);
+      font-size: 0.95rem;
+    }
+
+    /* Downloads */
+    .download-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 24px;
+    }
+
+    .download-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-key);
+      border-radius: var(--radius-lg);
+      padding: 30px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .download-card h3 {
+      font-size: 1.3rem;
+      margin-bottom: 8px;
+      color: var(--text-primary);
+    }
+
+    .download-meta {
+      list-style: none;
+      margin: 16px 0;
+      color: var(--text-secondary);
+      font-size: 0.92rem;
+    }
+
+    .download-meta li {
+      margin-bottom: 8px;
+    }
+
+    code {
+      background: rgba(255, 255, 255, 0.08);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.86em;
+      color: #f4f4f5;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    /* License Banner */
+    .license-box {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-key);
+      border-radius: var(--radius-lg);
+      padding: 32px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .license-box h3 {
+      font-size: 1.25rem;
+      margin-bottom: 6px;
+      color: var(--accent-yellow);
+    }
+
+    .license-box p {
+      color: var(--text-secondary);
+      max-width: 640px;
+      font-size: 0.95rem;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border-subtle);
+      padding: 36px 0;
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: 20px;
+    }
+
+    .footer-links a:hover {
+      color: var(--accent-yellow);
+    }
+
+    @media (max-width: 768px) {
+      .nav-links > a:not(.btn) {
+        display: none;
+      }
+      .hero {
+        padding: 56px 0 48px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .key-style-item {
+        flex: 1 1 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="container nav">
+      <a href="#" class="brand">
+        <span class="key-logo">M</span>
+        <span>MazKey</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#caracteristicas" data-i18n="nav_features">Features</a>
+        <a href="#control-visual" data-i18n="nav_layout">Positioning &amp; Mouse</a>
+        <a href="#descargas" data-i18n="nav_downloads">Downloads</a>
+        <a href="#licencia" data-i18n="nav_license">GPLv3 License</a>
+        <div class="lang-switch" role="group" aria-label="Language selector">
+          <button type="button" class="lang-btn active" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="es" aria-pressed="false">ES</button>
+        </div>
+        <a href="https://github.com/Mazhuka3D/mazkey" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-nav">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" style="border-top: none;">
+      <div class="container">
+        <div class="badge" data-i18n="hero_badge">Open Source · GNU GPLv3 · Windows &amp; Linux X11</div>
+        <h1 data-i18n="hero_title">Real-time on-screen keyboard and mouse visualizer</h1>
+        <p data-i18n="hero_subtitle">
+          Display your keystrokes, shortcuts, and mouse actions with crisp clarity and low resource usage.
+          Built for tutorials, screen recordings, technical demos, and live streams.
+        </p>
+        <div class="hero-actions">
+          <a href="https://github.com/Mazhuka3D/mazkey/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-i18n="hero_cta_download">
+            Download Latest Release
+          </a>
+          <a href="https://github.com/Mazhuka3D/mazkey" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" data-i18n="hero_cta_github">
+            View Code on GitHub
+          </a>
+        </div>
+
+        <div class="preview-box">
+          <div class="preview-label" data-i18n="preview_label">Key formats in the overlay</div>
+
+          <div class="key-styles-rows">
+            <div class="key-styles-row">
+              <div class="key-style-item">
+                <div class="key-style-slot">
+                  <div class="cap-pbt">
+                    <div class="cap-pbt-top mazhuka-inv-grad">A</div>
+                  </div>
+                </div>
+                <span class="key-style-name" data-i18n="style_pbt">PBT</span>
+              </div>
+
+              <div class="key-style-item">
+                <div class="key-style-slot">
+                  <div class="cap-laptop">
+                    <div class="cap-laptop-top mazhuka-inv-grad">S</div>
+                  </div>
+                </div>
+                <span class="key-style-name" data-i18n="style_laptop">Laptop</span>
+              </div>
+
+              <div class="key-style-item">
+                <div class="key-style-slot">
+                  <div class="cap-low-profile">
+                    <div class="cap-low-profile-top mazhuka-inv-grad">D</div>
+                  </div>
+                </div>
+                <span class="key-style-name" data-i18n="style_low_profile">Low Profile</span>
+              </div>
+            </div>
+
+            <div class="key-styles-row">
+              <div class="key-style-item">
+                <div class="key-style-slot">
+                  <div class="cap-simple mazhuka-inv-grad">F</div>
+                </div>
+                <span class="key-style-name" data-i18n="style_simple">Simple</span>
+              </div>
+
+              <div class="key-style-item">
+                <div class="key-style-slot">
+                  <div class="cap-master" title="Master Key">
+                    <div class="cap-master-bezel">
+                      <div class="cap-master-well mazhuka-inv-grad">M</div>
+                    </div>
+                  </div>
+                </div>
+                <span class="key-style-name" data-i18n="style_master">Master Key</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="preview-note-spacer" aria-hidden="true"></div>
+          <p class="preview-caption" data-i18n="preview_caption">Keys can wear a different format.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="caracteristicas">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="features_title">Designed to show every action without getting in the way</h2>
+          <p data-i18n="features_subtitle">Customize every visual detail and control exactly when and what appears on screen.</p>
+        </div>
+
+        <div class="grid-3">
+          <article class="card">
+            <h3 data-i18n="feat_1_title">Configurable keyboard &amp; history</h3>
+            <p data-i18n="feat_1_desc">
+              Smooth PySide6 rendering with multiple keycap styles (including <em>Master Key</em>),
+              gradients, borders, font sizing, repeat counter, and adjustable history.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="feat_2_title">Mouse &amp; cursor indicators</h3>
+            <p data-i18n="feat_2_desc">
+              Highlight the on-screen cursor and display left, right, and middle clicks,
+              scroll wheel movements, and drag actions with independent colors.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="feat_3_title">Privacy &amp; exclusions</h3>
+            <p data-i18n="feat_3_desc">
+              Filter shortcuts only, ignore sensitive keys, automatically pause capture in fullscreen apps,
+              or exclude specific applications and windows.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="feat_4_title">Multilingual interface</h3>
+            <p data-i18n="feat_4_desc">
+              Available in English, Spanish, German, French, Italian, and Portuguese (Portugal &amp; Brazil),
+              with instant switching right from settings.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="feat_5_title">Lightweight &amp; zero telemetry</h3>
+            <p data-i18n="feat_5_desc">
+              Runs completely locally with no external connections or data collection. All preferences
+              are stored transparently in a JSON file inside your user profile.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="feat_6_title">Cross-platform</h3>
+            <p data-i18n="feat_6_desc">
+              Native support for Windows (full installer) and X11-based Linux desktops
+              (installable <code>.deb</code> package and portable <code>.tar.gz</code> archive).
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="control-visual">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="layout_title">Free positioning and tailored mouse layout</h2>
+          <p data-i18n="layout_subtitle">Adapt the display area to your screen composition or recording setup without constraints.</p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <h3 data-i18n="layout_1_title">Free on-screen positioning</h3>
+            <p data-i18n="layout_1_desc">
+              Place the key overlay anywhere on your screen to match your scene, resolution,
+              or window arrangement, keeping keystrokes visible right where they work best.
+            </p>
+          </article>
+
+          <article class="card">
+            <h3 data-i18n="layout_2_title">Mouse layout customization</h3>
+            <p data-i18n="layout_2_desc">
+              Fine-tune the visual layout and behavior of mouse indicators so they blend naturally
+              with your keycap style, recording workflow, and desired level of detail.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="descargas">
+      <div class="container">
+        <div class="section-header">
+          <h2 data-i18n="downloads_title">Official downloads</h2>
+          <p data-i18n="downloads_subtitle">Get the compiled binaries directly from the GitHub Releases page.</p>
+        </div>
+
+        <div class="download-grid">
+          <div class="download-card">
+            <div>
+              <h3 data-i18n="dl_win_title">Windows (64-bit)</h3>
+              <p style="color: var(--text-secondary);" data-i18n="dl_win_desc">Standard installer with Start Menu shortcut and built-in uninstaller.</p>
+              <ul class="download-meta">
+                <li data-i18n="dl_win_format"><strong>Format:</strong> <code>.exe</code> installer</li>
+                <li data-i18n="dl_win_config"><strong>Config path:</strong> <code>%APPDATA%\Mazkey\config.json</code></li>
+              </ul>
+            </div>
+            <div class="btn-group">
+              <a href="https://github.com/Mazhuka3D/mazkey/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-i18n="dl_win_btn">
+                Download for Windows
+              </a>
+            </div>
+          </div>
+
+          <div class="download-card">
+            <div>
+              <h3 data-i18n="dl_linux_title">Linux Mint / Ubuntu (X11)</h3>
+              <p style="color: var(--text-secondary);" data-i18n="dl_linux_desc">Available as a native system package or portable compressed archive.</p>
+              <ul class="download-meta">
+                <li data-i18n="dl_linux_format"><strong>Formats:</strong> <code>.deb</code> (amd64) and portable <code>.tar.gz</code></li>
+                <li data-i18n="dl_linux_config"><strong>Config path:</strong> <code>~/.config/Mazkey/config.json</code></li>
+              </ul>
+            </div>
+            <div class="btn-group">
+              <a href="https://github.com/Mazhuka3D/mazkey/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-i18n="dl_linux_btn">
+                Download .deb / .tar.gz
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="licencia">
+      <div class="container">
+        <div class="license-box">
+          <div>
+            <h3 data-i18n="license_title">Free software under the GNU GPLv3 license</h3>
+            <p data-i18n="license_desc">
+              MazKey is free software: you can use, study, modify, and redistribute it under the terms
+              of the GNU General Public License version 3 (GPLv3). Explore the source code and contribute on GitHub.
+            </p>
+          </div>
+          <div class="btn-group">
+            <a href="https://github.com/Mazhuka3D/mazkey/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" data-i18n="license_btn_read">
+              Read LICENSE (GPLv3)
+            </a>
+            <a href="https://github.com/Mazhuka3D/mazkey/releases" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" data-i18n="license_btn_releases">
+              All Releases
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div data-i18n="footer_copy">MazKey · Developed by Mazhuka3D · GNU GPLv3 License</div>
+      <div class="footer-links">
+        <a href="https://github.com/Mazhuka3D/mazkey" target="_blank" rel="noopener noreferrer" data-i18n="footer_repo">Repository</a>
+        <a href="https://github.com/Mazhuka3D/mazkey/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer_releases">Releases</a>
+        <a href="https://github.com/Mazhuka3D/mazkey/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer_issues">Report an Issue</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const translations = {
+      en: {
+        page_title: "MazKey — On-screen keyboard & mouse visualizer",
+        nav_features: "Features",
+        nav_layout: "Positioning &amp; Mouse",
+        nav_downloads: "Downloads",
+        nav_license: "GPLv3 License",
+        hero_badge: "Open Source · GNU GPLv3 · Windows &amp; Linux X11",
+        hero_title: "Real-time on-screen keyboard and mouse visualizer",
+        hero_subtitle: "Display your keystrokes, shortcuts, and mouse actions with crisp clarity and low resource usage. Built for tutorials, screen recordings, technical demos, and live streams.",
+        hero_cta_download: "Download Latest Release",
+        hero_cta_github: "View Code on GitHub",
+        preview_label: "Key formats in the overlay",
+        style_pbt: "PBT",
+        style_laptop: "Laptop",
+        style_low_profile: "Low Profile",
+        style_simple: "Simple",
+        style_master: "Master Key",
+        preview_caption: "Keys can wear a different format.",
+        features_title: "Designed to show every action without getting in the way",
+        features_subtitle: "Customize every visual detail and control exactly when and what appears on screen.",
+        feat_1_title: "Configurable keyboard &amp; history",
+        feat_1_desc: "Smooth PySide6 rendering with multiple keycap styles (including <em>Master Key</em>), gradients, borders, font sizing, repeat counter, and adjustable history.",
+        feat_2_title: "Mouse &amp; cursor indicators",
+        feat_2_desc: "Highlight the on-screen cursor and display left, right, and middle clicks, scroll wheel movements, and drag actions with independent colors.",
+        feat_3_title: "Privacy &amp; exclusions",
+        feat_3_desc: "Filter shortcuts only, ignore sensitive keys, automatically pause capture in fullscreen apps, or exclude specific applications and windows.",
+        feat_4_title: "Multilingual interface",
+        feat_4_desc: "Available in English, Spanish, German, French, Italian, and Portuguese (Portugal &amp; Brazil), with instant switching right from settings.",
+        feat_5_title: "Lightweight &amp; zero telemetry",
+        feat_5_desc: "Runs completely locally with no external connections or data collection. All preferences are stored transparently in a JSON file inside your user profile.",
+        feat_6_title: "Cross-platform",
+        feat_6_desc: "Native support for Windows (full installer) and X11-based Linux desktops (installable <code>.deb</code> package and portable <code>.tar.gz</code> archive).",
+        layout_title: "Free positioning and tailored mouse layout",
+        layout_subtitle: "Adapt the display area to your screen composition or recording setup without constraints.",
+        layout_1_title: "Free on-screen positioning",
+        layout_1_desc: "Place the key overlay anywhere on your screen to match your scene, resolution, or window arrangement, keeping keystrokes visible right where they work best.",
+        layout_2_title: "Mouse layout customization",
+        layout_2_desc: "Fine-tune the visual layout and behavior of mouse indicators so they blend naturally with your keycap style, recording workflow, and desired level of detail.",
+        downloads_title: "Official downloads",
+        downloads_subtitle: "Get the compiled binaries directly from the GitHub Releases page.",
+        dl_win_title: "Windows (64-bit)",
+        dl_win_desc: "Standard installer with Start Menu shortcut and built-in uninstaller.",
+        dl_win_format: "<strong>Format:</strong> <code>.exe</code> installer",
+        dl_win_config: "<strong>Config path:</strong> <code>%APPDATA%\Mazkey\config.json</code>",
+        dl_win_btn: "Download for Windows",
+        dl_linux_title: "Linux Mint / Ubuntu (X11)",
+        dl_linux_desc: "Available as a native system package or portable compressed archive.",
+        dl_linux_format: "<strong>Formats:</strong> <code>.deb</code> (amd64) and portable <code>.tar.gz</code>",
+        dl_linux_config: "<strong>Config path:</strong> <code>~/.config/Mazkey/config.json</code>",
+        dl_linux_btn: "Download .deb / .tar.gz",
+        license_title: "Free software under the GNU GPLv3 license",
+        license_desc: "MazKey is free software: you can use, study, modify, and redistribute it under the terms of the GNU General Public License version 3 (GPLv3). Explore the source code and contribute on GitHub.",
+        license_btn_read: "Read LICENSE (GPLv3)",
+        license_btn_releases: "All Releases",
+        footer_copy: "MazKey · Developed by Mazhuka3D · GNU GPLv3 License",
+        footer_repo: "Repository",
+        footer_releases: "Releases",
+        footer_issues: "Report an Issue"
+      },
+      es: {
+        page_title: "MazKey — Visualizador de teclado y ratón en pantalla",
+        nav_features: "Características",
+        nav_layout: "Espacio y ratón",
+        nav_downloads: "Descargas",
+        nav_license: "Licencia GPLv3",
+        hero_badge: "Código abierto · GNU GPLv3 · Windows &amp; Linux X11",
+        hero_title: "Visualizador de teclado y ratón en pantalla en tiempo real",
+        hero_subtitle: "Muestra tus pulsaciones, atajos y acciones del ratón con total claridad y bajo consumo. Pensado para tutoriales, grabaciones de pantalla, demostraciones técnicas y directos.",
+        hero_cta_download: "Descargar última Release",
+        hero_cta_github: "Ver código en GitHub",
+        preview_label: "Formatos de tecla en el overlay",
+        style_pbt: "PBT",
+        style_laptop: "Portátil",
+        style_low_profile: "Bajo Perfil",
+        style_simple: "Simple",
+        style_master: "Master Key",
+        preview_caption: "Las teclas puede lucir un formato distinto.",
+        features_title: "Diseñado para mostrar cada acción sin estorbar",
+        features_subtitle: "Personaliza cada aspecto visual y controla exactamente cuándo y qué se muestra en pantalla.",
+        feat_1_title: "Teclado e historial configurable",
+        feat_1_desc: "Renderizado fluido en PySide6 con múltiples estilos de tecla (incluyendo <em>Master Key</em>), degradados, bordes, tamaño de fuente, contador de repetición e historial ajustable.",
+        feat_2_title: "Indicadores de ratón y cursor",
+        feat_2_desc: "Resalta el cursor en pantalla y visualiza clics izquierdo, derecho y central, desplazamientos de rueda y arrastres con colores independientes.",
+        feat_3_title: "Privacidad y exclusiones",
+        feat_3_desc: "Filtra solo atajos de teclado, ignora teclas sensibles, pausa la captura automáticamente en pantalla completa o excluye aplicaciones y ventanas específicas.",
+        feat_4_title: "Interfaz multiidioma",
+        feat_4_desc: "Disponible en español, inglés, alemán, francés, italiano y portugués (Portugal y Brasil), con cambio inmediato desde los ajustes.",
+        feat_5_title: "Ligero y sin telemetría",
+        feat_5_desc: "Ejecución local sin conexiones externas ni recopilación de datos. Toda la configuración se almacena de forma transparente en un archivo JSON en tu perfil de usuario.",
+        feat_6_title: "Multiplataforma",
+        feat_6_desc: "Soporte nativo para Windows (instalador completo) y escritorios Linux basados en X11 (paquete instalable <code>.deb</code> y versión portable <code>.tar.gz</code>).",
+        layout_title: "Posicionamiento libre y layout de ratón a tu medida",
+        layout_subtitle: "Adapta el espacio de visualización a tu composición de pantalla o grabación sin rigideces.",
+        layout_1_title: "Posicionamiento libre en pantalla",
+        layout_1_desc: "Coloca el overlay de las teclas en cualquier punto de la pantalla según tu escena, resolución o disposición de ventanas, manteniendo las pulsaciones visibles donde más convenga.",
+        layout_2_title: "Personalización del layout del ratón",
+        layout_2_desc: "Ajusta el diseño visual y el comportamiento de los indicadores del ratón para que encajen con el estilo de tus teclas, el tipo de grabación y el nivel de detalle que necesites.",
+        downloads_title: "Descargas oficiales",
+        downloads_subtitle: "Obtén los binarios compilados directamente desde la sección de Releases de GitHub.",
+        dl_win_title: "Windows (64-bit)",
+        dl_win_desc: "Instalador estándar con acceso directo en el menú Inicio y desinstalador integrado.",
+        dl_win_format: "<strong>Formato:</strong> Instalador <code>.exe</code>",
+        dl_win_config: "<strong>Ruta de configuración:</strong> <code>%APPDATA%\Mazkey\config.json</code>",
+        dl_win_btn: "Descargar para Windows",
+        dl_linux_title: "Linux Mint / Ubuntu (X11)",
+        dl_linux_desc: "Disponible como paquete instalable del sistema o archivo comprimido portable.",
+        dl_linux_format: "<strong>Formatos:</strong> <code>.deb</code> (amd64) y <code>.tar.gz</code> portable",
+        dl_linux_config: "<strong>Ruta de configuración:</strong> <code>~/.config/Mazkey/config.json</code>",
+        dl_linux_btn: "Descargar .deb / .tar.gz",
+        license_title: "Software libre bajo licencia GNU GPLv3",
+        license_desc: "MazKey es software libre: puedes usarlo, estudiarlo, modificarlo y redistribuirlo bajo los términos de la Licencia Pública General de GNU versión 3 (GPLv3). Consulta el código fuente y contribuye en GitHub.",
+        license_btn_read: "Leer LICENSE (GPLv3)",
+        license_btn_releases: "Todas las versiones",
+        footer_copy: "MazKey · Desarrollado por Mazhuka3D · Licencia GNU GPLv3",
+        footer_repo: "Repositorio",
+        footer_releases: "Releases",
+        footer_issues: "Reportar un problema"
+      }
+    };
+
+    function setLanguage(lang) {
+      const dict = translations[lang] || translations.en;
+      document.documentElement.lang = lang;
+      document.title = dict.page_title;
+
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key] !== undefined) {
+          el.innerHTML = dict[key];
+        }
+      });
+
+      document.querySelectorAll(".lang-btn").forEach((btn) => {
+        const active = btn.getAttribute("data-lang") === lang;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+
+      try {
+        localStorage.setItem("mazkey_lang", lang);
+      } catch (e) {}
+    }
+
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setLanguage(btn.getAttribute("data-lang"));
+      });
+    });
+
+    // Por defecto en inglés; si el usuario eligió español anteriormente, respeta su elección
+    let initialLang = "en";
+    try {
+      const saved = localStorage.getItem("mazkey_lang");
+      if (saved === "es" || saved === "en") {
+        initialLang = saved;
+      }
+    } catch (e) {}
+    setLanguage(initialLang);
+  </script>
+
+</body>
+</html>
