@@ -7,6 +7,7 @@ from typing import Any, Dict
 DEFAULT_CONFIG: Dict[str, Any] = {
     "general": {
         "language": "system",  # "system", "es-ES", "en-US", "de-DE" o código de paquete en locales/
+        "settings_theme": "system",  # "system" | "light" | "dark"
         "shortcut_filter_enabled": False,
         "ignore_keys": {
             "ctrl": False,
@@ -24,7 +25,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     "appearance": {
         "x": 30,
-        "y": 900,
+        "y": -1,  # -1 = automático justo por encima de la barra de tareas según resolución
         "monitor_index": 0,
         "duration_sec": 2.0,
         "animation_style": "fade",  # "fade" | "zoom" | "slide"
@@ -34,8 +35,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "keyboard": {
         "key_style": "pbt",      # "pbt" | "laptop" | "low_profile" | "simple" | "master_key"
         "color_preset": "default_dark",
+        "gradient_direction": "vertical",  # "horizontal" | "vertical" | "diagonal"
+        "gradient_inverted": False,
         "text": {
-            "font_size": 32,
+            "font_size": 24,
             "variant": "contracted",  # "full" | "contracted" | "icons_only"
             "color": [244, 244, 245, 255],  # RGBA (0-255)
         },
@@ -80,6 +83,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "right_click_color": [18, 122, 233, 245],
             "wheel_color": [132, 204, 22, 245],
             "drag_color": [244, 114, 182, 245],
+            "click_color": [239, 68, 68, 245],
         },
     },
 }
@@ -266,6 +270,9 @@ def _deep_merge(defaults: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str
 def _clamp_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Normaliza rangos válidos para evitar valores fuera de límites."""
     general = cfg["general"]
+    if general.get("settings_theme") not in ("system", "light", "dark"):
+        general["settings_theme"] = "system"
+
     hist_count = int(general.get("history_count", 4))
     general["history_count"] = max(1, min(5, hist_count))
 
@@ -273,6 +280,9 @@ def _clamp_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         general["history_orientation"] = "vertical"
 
     appearance = cfg["appearance"]
+    raw_y = int(appearance.get("y", -1))
+    appearance["y"] = -1 if raw_y < 0 else raw_y
+
     speed = float(appearance.get("animation_speed", 0.25))
     appearance["animation_speed"] = max(0.0, min(1.0, speed))
 
@@ -285,6 +295,11 @@ def _clamp_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     keyboard = cfg["keyboard"]
     if keyboard.get("key_style") not in ("pbt", "laptop", "low_profile", "simple", "master_key"):
         keyboard["key_style"] = "simple"
+
+    if keyboard.get("gradient_direction") not in ("horizontal", "vertical", "diagonal"):
+        keyboard["gradient_direction"] = "vertical"
+
+    keyboard["gradient_inverted"] = bool(keyboard.get("gradient_inverted", False))
 
     if keyboard["text"].get("variant") not in ("full", "contracted", "icons_only"):
         keyboard["text"]["variant"] = "contracted"

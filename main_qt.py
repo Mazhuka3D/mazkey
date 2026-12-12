@@ -14,6 +14,7 @@ from overlay_qt import KeyOverlayWindow
 from qt_capture_bridge import QtCaptureBridge
 from settings_window import SettingsWindow
 
+
 def _get_user_data_dir() -> Path:
     """Devuelve la carpeta escribible de configuración del usuario."""
     if getattr(sys, "frozen", False):
@@ -23,6 +24,7 @@ def _get_user_data_dir() -> Path:
         xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
         return Path(xdg) / "Mazkey"
     return _get_app_dir()
+
 
 def _get_resource_dir() -> Path:
     """Devuelve la carpeta de recursos (incluye sys._MEIPASS si está empaquetado)."""
@@ -114,13 +116,9 @@ def main() -> int:
 
     appearance_cfg = cfg.setdefault("appearance", {})
     appearance_cfg.setdefault("global_opacity", 1.0)
+    appearance_cfg.setdefault("y", -1)
 
     mouse_cfg = cfg.setdefault("mouse", {})
-
-    screen = app.primaryScreen()
-    if screen and appearance_cfg.get("y") == 900:
-        avail = screen.availableGeometry()
-        appearance_cfg["y"] = max(20, avail.y() + avail.height() - 220)
 
     locales_dir = resource_dir / "locales"
     if not locales_dir.exists():
@@ -130,6 +128,10 @@ def main() -> int:
     i18n.set_language(general_cfg.get("language", "system"))
 
     key_overlay = KeyOverlayWindow(cfg, i18n)
+    if int(appearance_cfg.get("y", -1)) < 0:
+        appearance_cfg["y"] = int(key_overlay.resolve_bottom_left_y(cfg))
+        key_overlay.apply_config(cfg)
+
     cursor_overlay = CursorOverlay(
         mouse_cfg,
         global_opacity=float(appearance_cfg.get("global_opacity", 1.0)),
@@ -188,6 +190,12 @@ def main() -> int:
         lambda active: key_overlay.set_preview_pinned(active, sample_ev)
     )
 
+    def _on_overlay_resolved_y(resolved_y: int) -> None:
+        cfg.setdefault("appearance", {})["y"] = int(resolved_y)
+        settings_win.set_resolved_y_from_overlay(int(resolved_y))
+
+    key_overlay.resolved_y_changed.connect(_on_overlay_resolved_y)
+
     def _on_event(ev):
         if not state["paused"]:
             key_overlay.push_event(ev)
@@ -200,7 +208,7 @@ def main() -> int:
             cursor_overlay.on_mouse_event(
                 pos,
                 button=None,
-                 pressed=False,
+                pressed=False,
                 scroll_dir=None,
                 dragging=False,
             )

@@ -726,7 +726,7 @@ class SettingsWindow(QWidget):
         )
         en_text = (
             "In this field, write the name of the program executable (separated by commas if there is more than one), "
-            "as it appears in the Windows Task Manager:\n:\n"
+            "as it appears in the Windows Task Manager:\n"
             "• Password managers: KeePass.exe, 1Password.exe, Bitwarden.exe, Dashlane.exe\n"
             "• Specific windows or apps you do not want to display: for example, if you enter KeePass.exe, "
             "while the active window belongs to KeePass.exe the overlay will not show your keystrokes."
@@ -1469,6 +1469,15 @@ class SettingsWindow(QWidget):
     def _on_cursor_transparency_slider_released(self) -> None:
         self._adjusting_cursor_transparency = False
         self._on_any_change()
+
+    def set_resolved_y_from_overlay(self, y_val: int) -> None:
+        self._syncing_ui = True
+        try:
+            self.pos_y_spin.setValue(int(y_val))
+            self.cfg_mgr.config.setdefault("appearance", {})["y"] = int(y_val)
+            self.cfg_mgr.save()
+        finally:
+            self._syncing_ui = False
 
     def _build_mouse_tab(self) -> QWidget:
         w = QWidget()
@@ -2295,7 +2304,20 @@ class SettingsWindow(QWidget):
         tab_key = self._current_tab_key()
         if tab_key == "about":
             return
-        if self.cfg_mgr.reset_tab(tab_key, save_immediately=True):
+        if self.cfg_mgr.reset_tab(tab_key, save_immediately=False):
+            if tab_key == "appearance":
+                overlay = getattr(self, "_overlay_window", None)
+                if overlay is not None and hasattr(overlay, "commit_reset_appearance_with_fade"):
+                    resolved_y = overlay.commit_reset_appearance_with_fade(self.cfg_mgr.config)
+                    self.cfg_mgr.config["appearance"]["y"] = int(resolved_y)
+                    self.cfg_mgr.save()
+                    self.load_from_config()
+                    self._apply_window_theme()
+                    self.i18n.set_language(self.cfg_mgr.config["general"].get("language", "system"))
+                    self.config_changed.emit(self.cfg_mgr.config)
+                    return
+
+            self.cfg_mgr.save()
             self.load_from_config()
             self._apply_window_theme()
             self.i18n.set_language(self.cfg_mgr.config["general"].get("language", "system"))

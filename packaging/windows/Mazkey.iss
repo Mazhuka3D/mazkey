@@ -1,5 +1,3 @@
-#define RootDir AddBackslash(PathExpand(SourcePath + "..\.."))
-
 [Setup]
 AppId={{8F3B9A12-4C7D-4E2A-9B11-5D6E8F1A2B3C}
 AppName=Mazkey
@@ -12,9 +10,9 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-OutputDir={#RootDir}installer
+OutputDir={#SourcePath}..\..\installer
 OutputBaseFilename=Mazkey-Setup-1.2.0
-SetupIconFile={#RootDir}mazkey.ico
+SetupIconFile={#SourcePath}..\..\mazkey.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -28,7 +26,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; Empaqueta el contenido generado por PyInstaller desde la raíz del proyecto
-Source: "{#RootDir}dist\Mazkey\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourcePath}..\..\dist\Mazkey\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Mazkey"; Filename: "{app}\Mazkey.exe"

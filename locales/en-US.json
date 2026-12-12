@@ -1,12 +1,12 @@
 {
   "_meta": {
-    "name": "English (US)",
+    "name": "English (United States)",
     "code": "en-US"
   },
   "common": {
     "system_language": "System language",
     "reset_tab": "Reset to defaults",
-    "scrub_hint": "Drag values to adjust (Shift = fine precision); single click to type."
+    "scrub_hint": "Drag values to adjust (Shift = fine precision); click to type."
   },
   "tray": {
     "show_overlay": "Show overlay",
@@ -37,17 +37,17 @@
     "history_horizontal": "Horizontal",
     "history_count": "History count (1-5):",
     "toggle_shortcut": "Mazkey toggle shortcut:",
-    "shortcut_placeholder": "Click here to assign shortcut...",
+    "shortcut_placeholder": "Click here to assign a shortcut...",
     "shortcut_listening": "Press a key or combination...",
     "pause_fullscreen": "Pause in fullscreen window",
     "excluded_processes": "Excluded processes:",
     "excluded_processes_placeholder": "e.g. KeePass.exe, 1Password.exe, Bitwarden.exe",
-    "excluded_processes_help": "In this field, write the name of the program executable (separated by commas if there is more than one), as it appears in the Windows Task Manager:\n• Password managers: KeePass.exe, 1Password.exe, Bitwarden.exe, Dashlane.exe\n• Specific windows or apps that you do not want to show: for example if you type KeePass.exe, as long as the active window belongs to KeePass.exe the overlay will not show the keystrokes you type there."
+    "excluded_processes_help": "In this field, enter the executable name of the program (separated by commas if there is more than one), just as it appears in Windows Task Manager:\n• Password managers: KeePass.exe, 1Password.exe, Bitwarden.exe, Dashlane.exe\n• Specific windows or apps you do not want to show: for example, if you enter KeePass.exe, while the active window belongs to KeePass.exe the overlay will not show the keystrokes you type there."
   },
   "appearance": {
     "position": "Position:",
     "pick_position": "Drag box on screen...",
-    "picker_hint": "Drag and drop",
+    "picker_hint": "Drag and drop (Esc = cancel)",
     "monitor": "Monitor:",
     "duration": "Duration (s):",
     "animation": "Animation:",
@@ -64,6 +64,7 @@
     "shape_laptop": "Laptop",
     "shape_low_profile": "Low Profile",
     "shape_simple": "Simple",
+    "shape_master_key": "Master key",
     "color_preset": "Color preset:",
     "text_layout": "Text & Layout",
     "font_size": "Size:",
@@ -90,9 +91,10 @@
   "mouse": {
     "cursor_highlight": "Cursor Highlight",
     "show_clicks": "Show clicks",
-    "always_visible": "Always highlighted",
+    "always_visible": "Always visible",
     "cursor_radius": "Size (radius):",
     "cursor_color": "Ring color:",
+    "cursor_transparency": "Idle transparency (0-1):",
     "button_indicator": "Buttons, Wheel & Drag Indicator",
     "show_indicator": "Show Indicator",
     "keep_indicator": "Keep Indicator",
@@ -107,14 +109,14 @@
     "version": "Version",
     "description": "Keystroke and mouse action visualizer.",
     "from_dev": "About the Developer",
-    "dev_note": "Hello, I'm Mazhuka and I present to you Mazkey. This application has been created with a focus on visual fluidity, low consumption and real-time customization.\nYou can find me giving training on the world of 3D modeling on YouTube, just look for me 😉\nFor everything related to Mazkey you have a link to our Discord community below.",
+    "dev_note": "Hi, I'm Mazhuka and I present Mazkey to you. This app was created with a focus on visual smoothness, low resource usage, and real-time customization.\nYou can find me teaching about the world of 3D modeling on YouTube—just search for me 😉\nFor everything related to Mazkey, there is a link to our Discord community below.",
     "community": "MazKey Community",
     "discord_prompt": "Join the MazKey Discord server:",
     "open_discord": "Open MazKey Discord"
   },
   "keys": {
     "shift": "Shift",
-    "ctrl": "Ctrl",
+    "ctrl": "Control",
     "alt": "Alt",
     "win": "Win",
     "fn": "Fn",

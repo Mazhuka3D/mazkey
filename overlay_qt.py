@@ -3,7 +3,7 @@ import time
 from collections import deque
 from typing import Deque, Optional, Tuple
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -14,6 +14,8 @@ from key_renderer import KeyRenderer, rgba_to_qcolor
 
 class KeyOverlayWindow(QWidget):
     """Ventana transparente sin foco para mostrar teclas, atajos e historial."""
+
+    resolved_y_changed = Signal(int)
 
     def __init__(
         self,
@@ -45,6 +47,11 @@ class KeyOverlayWindow(QWidget):
         self._preview_sample: Optional[VisualEvent] = None
         self.events: Deque[Tuple[VisualEvent, float, float]] = deque(maxlen=12)
 
+        # Estado de transición suave (fade out -> cambio de orientación -> fade in)
+        self._orient_transition_phase: str = "none"  # "none" | "fade_out" | "fade_in"
+        self._pending_config: Optional[dict] = None
+        self._transition_factor: float = 1.0
+
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._tick)
@@ -70,22 +77,28 @@ class KeyOverlayWindow(QWidget):
         raw_w, raw_h = self.renderer.measure_size(sample_ev)
         return float(max(84, raw_w)), float(max(56, raw_h))
 
-    def apply_config(self, config: dict) -> None:
-        self.update_config(config)
+    def _target_screen(self):
+        screens = QApplication.screens()
+        mon_idx = int(self.config.get("appearance", {}).get("monitor_index", 0))
+        if screens and 0 <= mon_idx < len(screens):
+            return screens[mon_idx]
+        return QApplication.primaryScreen()
 
-    def update_config(self, config: dict) -> None:
-        prev_orientation = str(
-            self.config.get("general", {}).get("history_orientation", "vertical")
-        ).lower()
-        new_orientation = str(
-            config.get("general", {}).get("history_orientation", "vertical")
-        ).lower()
-        orientation_changed = prev_orientation != new_orientation
+    def _target_screen_geometry(self) -> QRect:
+        screen = self._target_screen()
+        return screen.geometry() if screen else QRect(0, 0, 1920, 1080)
 
-        was_visible = self.isVisible()
-        if orientation_changed and was_visible:
-            self.hide()
+    def _default_rel_y(self, cap_h: float, margin: int = 12) -> int:
+        """Calcula la posición Y relativa justo por encima de la barra de tareas."""
+        screen = self._target_screen()
+        mon_rect = self._target_screen_geometry()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            bottom_offset = (avail.bottom() - mon_rect.top()) - int(cap_h) - margin - 8
+            return max(8, bottom_offset)
+        return max(8, mon_rect.height() - int(cap_h) - margin - 56)
 
+    def _commit_config_now(self, config: dict) -> None:
         self.config = config
         self.renderer.update_config(config)
 
@@ -102,11 +115,73 @@ class KeyOverlayWindow(QWidget):
                 maxlen=self.events.maxlen,
             )
             self._show_if_needed()
-        elif orientation_changed and was_visible and self.enabled and not self.paused_by_fullscreen:
-            if self.events or self.preview_pinned:
-                self.show()
 
         self.update()
+
+    def apply_config(self, config: dict) -> None:
+        self.update_config(config)
+
+    def update_config(self, config: dict) -> None:
+        prev_orientation = str(
+            self.config.get("general", {}).get("history_orientation", "vertical")
+        ).lower()
+        new_orientation = str(
+            config.get("general", {}).get("history_orientation", "vertical")
+        ).lower()
+        orientation_changed = prev_orientation != new_orientation
+
+        has_content = bool(self.events or self.preview_pinned)
+        if orientation_changed and self.isVisible() and has_content and self.enabled and not self.paused_by_fullscreen:
+            # Inicia fade out antes de aplicar el cambio de orientación y geometría
+            self._pending_config = config
+            self._orient_transition_phase = "fade_out"
+            return
+
+        self._orient_transition_phase = "none"
+        self._pending_config = None
+        self._transition_factor = 1.0
+        self._commit_config_now(config)
+
+    def resolve_bottom_left_y(self, config: Optional[dict] = None) -> int:
+        """Devuelve la coordenada Y relativa real ligeramente separada encima de la barra de tareas."""
+        cfg = config or self.config
+        screens = QApplication.screens()
+        mon_idx = int(cfg.get("appearance", {}).get("monitor_index", 0))
+        screen = screens[mon_idx] if (screens and 0 <= mon_idx < len(screens)) else QApplication.primaryScreen()
+        mon_rect = screen.geometry() if screen else QRect(0, 0, 1920, 1080)
+
+        _, cap_h = self._reference_key_size()
+        margin = 12
+        bottom_gap = 10
+        if screen is not None:
+            avail = screen.availableGeometry()
+            y_val = (avail.bottom() - mon_rect.top()) - int(cap_h) - margin - 8 - bottom_gap
+            return max(8, int(y_val))
+        return max(8, int(mon_rect.height() - int(cap_h) - margin - 56 - bottom_gap))
+
+    def commit_reset_appearance_with_fade(self, config: dict) -> int:
+        """Calcula Y inferior izquierda, aplica fade out/in y devuelve la Y real."""
+        app_cfg = config.setdefault("appearance", {})
+        resolved_y = self.resolve_bottom_left_y(config)
+        app_cfg["y"] = int(resolved_y)
+
+        has_content = bool(self.events or self.preview_pinned)
+        if self.isVisible() and has_content and self.enabled and not self.paused_by_fullscreen:
+            self._pending_config = config
+            self._orient_transition_phase = "fade_out"
+        else:
+            self._orient_transition_phase = "none"
+            self._pending_config = None
+            self._transition_factor = 1.0
+            self._commit_config_now(config)
+
+        self.resolved_y_changed.emit(int(resolved_y))
+        return int(resolved_y)
+
+        self._orient_transition_phase = "none"
+        self._pending_config = None
+        self._transition_factor = 1.0
+        self._commit_config_now(config)
 
     def current_key_screen_rect(self) -> QRect:
         """Devuelve el QRect global real de la última tecla mostrada (o del slot de referencia)."""
@@ -211,6 +286,9 @@ class KeyOverlayWindow(QWidget):
 
     def _sync_visibility(self) -> None:
         if not self.enabled or self.paused_by_fullscreen:
+            self._orient_transition_phase = "none"
+            self._pending_config = None
+            self._transition_factor = 1.0
             self.hide()
         else:
             self._apply_geometry_and_opacity()
@@ -261,29 +339,26 @@ class KeyOverlayWindow(QWidget):
             self._apply_geometry_and_opacity()
             self.show()
 
-    def _target_screen_geometry(self) -> QRect:
-        screens = QApplication.screens()
-        mon_idx = int(self.config.get("appearance", {}).get("monitor_index", 0))
-        if screens and 0 <= mon_idx < len(screens):
-            return screens[mon_idx].geometry()
-        primary = QApplication.primaryScreen()
-        return primary.geometry() if primary else QRect(0, 0, 1920, 1080)
-
     def _apply_geometry_and_opacity(self) -> None:
         gen_cfg = self.config.get("general", {})
         app_cfg = self.config.get("appearance", {})
 
         mon_rect = self._target_screen_geometry()
-        rel_x = int(app_cfg.get("x", 30))
-        rel_y = int(app_cfg.get("y", 900))
-
-        max_rows = self._history_limit()
-        orientation = str(gen_cfg.get("history_orientation", "vertical")).lower()
-
         cap_w, cap_h = self._reference_key_size()
         spacing = 10
         margin = 12
         pad = margin * 2
+
+        rel_x = int(app_cfg.get("x", 30))
+        raw_y = app_cfg.get("y", -1)
+        if raw_y is None or int(raw_y) < 0:
+            rel_y = self.resolve_bottom_left_y(self.config)
+            app_cfg["y"] = int(rel_y)
+        else:
+            rel_y = int(raw_y)
+
+        max_rows = self._history_limit()
+        orientation = str(gen_cfg.get("history_orientation", "vertical")).lower()
 
         max_avail_w = max(320, mon_rect.width() - 24)
         max_avail_h = max(96, mon_rect.height() - 24)
@@ -310,7 +385,7 @@ class KeyOverlayWindow(QWidget):
             width = min(max_avail_w, max(280, int(cap_w + pad)))
             desired_h = int(max_rows * cap_h + max(0, max_rows - 1) * spacing + pad)
             height = min(max_avail_h, max(96, desired_h))
-            # Igualar el borde superior de la tecla al modo horizontal (base_y + margin)
+            # Mantiene la tecla más reciente anclada en base_y y la pila crece hacia arriba
             abs_y = base_y + int(cap_h) - height + pad
 
         if abs_x + width > mon_rect.right() - bottom_pad:
@@ -323,8 +398,29 @@ class KeyOverlayWindow(QWidget):
 
         self.setGeometry(abs_x, abs_y, width, height)
 
-        opacity = float(app_cfg.get("global_opacity", 1.0))
-        self.setWindowOpacity(max(0.2, min(1.0, opacity)))
+        base_opacity = max(0.2, min(1.0, float(app_cfg.get("global_opacity", 1.0))))
+        effective_opacity = max(0.01, base_opacity * self._transition_factor)
+        self.setWindowOpacity(effective_opacity)
+
+    def _advance_orientation_transition(self) -> None:
+        if self._orient_transition_phase == "fade_out":
+            self._transition_factor = max(0.0, self._transition_factor - 0.16)
+            base_opacity = max(0.2, min(1.0, float(self.config.get("appearance", {}).get("global_opacity", 1.0))))
+            self.setWindowOpacity(max(0.01, base_opacity * self._transition_factor))
+            if self._transition_factor <= 0.02:
+                pending = self._pending_config
+                self._pending_config = None
+                self._orient_transition_phase = "fade_in"
+                if pending is not None:
+                    self._commit_config_now(pending)
+        elif self._orient_transition_phase == "fade_in":
+            self._transition_factor = min(1.0, self._transition_factor + 0.14)
+            base_opacity = max(0.2, min(1.0, float(self.config.get("appearance", {}).get("global_opacity", 1.0))))
+            self.setWindowOpacity(max(0.01, base_opacity * self._transition_factor))
+            if self._transition_factor >= 0.999:
+                self._transition_factor = 1.0
+                self._orient_transition_phase = "none"
+                self.setWindowOpacity(base_opacity)
 
     def _tick(self) -> None:
         if not self.enabled or self.paused_by_fullscreen:
@@ -332,10 +428,15 @@ class KeyOverlayWindow(QWidget):
                 self.hide()
             return
 
+        if self._orient_transition_phase != "none":
+            self._advance_orientation_transition()
+
         if not self.events:
             if self.preview_pinned:
                 self.set_preview_pinned(True)
             elif self.isVisible():
+                self._orient_transition_phase = "none"
+                self._transition_factor = 1.0
                 self.hide()
             return
 
@@ -358,10 +459,12 @@ class KeyOverlayWindow(QWidget):
 
         if not self.events:
             if self.isVisible():
+                self._orient_transition_phase = "none"
+                self._transition_factor = 1.0
                 self.hide()
             return
 
-        if changed or self.isVisible():
+        if changed or self.isVisible() or self._orient_transition_phase != "none":
             self.update()
 
     def _item_progress(self, created_ts: float, last_touch_ts: float, now: float) -> Tuple[float, float]:

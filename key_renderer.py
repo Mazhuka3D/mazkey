@@ -295,12 +295,13 @@ class KeyRenderer:
             outer_grad.setColorAt(1.0, _blend_color(secondary_color, well_dark, 0.88))
             painter.fillPath(outer_path, outer_grad)
 
-            outer_edge = QLinearGradient(outer_rect.topLeft(), outer_rect.bottomRight())
-            outer_edge.setColorAt(0.0, QColor(255, 255, 255, 145))
-            outer_edge.setColorAt(0.5, QColor(148, 163, 184, 80))
-            outer_edge.setColorAt(1.0, QColor(15, 23, 42, 160))
-            painter.setPen(QPen(outer_edge, 1.8))
-            painter.drawPath(outer_path)
+            if border_enabled and border_width > 0:
+                outer_edge = QLinearGradient(outer_rect.topLeft(), outer_rect.bottomRight())
+                outer_edge.setColorAt(0.0, QColor(255, 255, 255, 145))
+                outer_edge.setColorAt(0.5, QColor(148, 163, 184, 80))
+                outer_edge.setColorAt(1.0, QColor(15, 23, 42, 160))
+                painter.setPen(QPen(outer_edge, max(1.2, border_width * 0.9)))
+                painter.drawPath(outer_path)
 
             # 2. Canal biselado intermedio uniforme en X e Y aunque la tecla se ensanche
             bezel_pad = max(10.0, min_side * 0.13)
@@ -315,11 +316,12 @@ class KeyRenderer:
             bezel_grad.setColorAt(1.0, _blend_color(stroke_color, silver_bright, 0.68))
             painter.fillPath(bezel_path, bezel_grad)
 
-            rim_grad = QLinearGradient(bezel_rect.topLeft(), bezel_rect.bottomRight())
-            rim_grad.setColorAt(0.0, _blend_color(stroke_color, silver_bright, 0.8))
-            rim_grad.setColorAt(1.0, QColor(100, 116, 139, 175))
-            painter.setPen(QPen(rim_grad, max(1.8, border_width)))
-            painter.drawPath(bezel_path)
+            if border_enabled and border_width > 0:
+                rim_grad = QLinearGradient(bezel_rect.topLeft(), bezel_rect.bottomRight())
+                rim_grad.setColorAt(0.0, _blend_color(stroke_color, silver_bright, 0.8))
+                rim_grad.setColorAt(1.0, QColor(100, 116, 139, 175))
+                painter.setPen(QPen(rim_grad, max(1.8, border_width)))
+                painter.drawPath(bezel_path)
 
             # 3. Superficie superior hundida con sombra interna y brillo sutil
             cap_pad = max(5.0, min(bezel_rect.width(), bezel_rect.height()) * 0.065)
@@ -335,10 +337,8 @@ class KeyRenderer:
 
             painter.save()
             painter.setClipPath(top_path)
-            # Sombra interna pronunciada en la parte superior e izquierda
             painter.setPen(QPen(QColor(0, 0, 0, 195), 4.5))
             painter.drawPath(top_path.translated(-1.0, -1.5))
-            # Filo claro tenue en la parte inferior y derecha
             painter.setPen(QPen(QColor(255, 255, 255, 48), 1.6))
             painter.drawPath(top_path.translated(1.0, 1.5))
             painter.restore()
