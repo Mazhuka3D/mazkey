@@ -13,6 +13,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#SourcePath}..\..\installer
 OutputBaseFilename=Mazkey-Setup-1.2.0
 SetupIconFile={#SourcePath}..\..\mazkey.ico
+UninstallDisplayIcon={app}\Mazkey.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

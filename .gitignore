@@ -9,10 +9,12 @@ venv/
 env/
 ENV/
 
-# Salidas de PyInstaller e Inno Setup
+# Salidas de PyInstaller, Inno Setup y empaquetado Linux
 build/
 dist/
 installer/
+release/
+packaging/linux/deb/
 *.spec.bak
 
 # Archivos locales / sistema operativo
