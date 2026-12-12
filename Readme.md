@@ -1,8 +1,8 @@
 # MazKey
 
-Visualizador de pulsaciones de teclado y acciones de ratón pensado para **grabación de contenidos** y **streaming**, con personalización en tiempo real y bajo consumo[cite: 1].
+Visualizador de pulsaciones de teclado y acciones de ratón pensado para **grabación de contenidos** y **streaming**, con personalización en tiempo real y bajo consumo.
 
-> **Estado del proyecto:** En desarrollo activo. El código base se comparte entre sistemas y el proceso de compilación y empaquetado para **Windows** y **Linux Mint (X11)** está en curso[cite: 1].
+> **Estado del proyecto:** En desarrollo activo. El código base se comparte entre sistemas y el proceso de compilación y empaquetado para **Windows** y **Linux Mint (X11)** está en curso.
 
 ---
 
