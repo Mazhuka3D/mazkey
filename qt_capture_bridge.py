@@ -484,11 +484,18 @@ class QtCaptureBridge(QObject):
         if not parts:
             return False
 
+        mod_aliases = {
+            "control": "ctrl",
+            "maj": "shift",
+            "maiusc": "shift",
+            "super": "win",
+            "meta": "win",
+        }
         target_key = parts[-1]
-        required_mods = set(parts[:-1])
-        current_mods = {m.lower() for m in self.active_modifiers}
+        required_mods = {mod_aliases.get(p, p) for p in parts[:-1]}
+        current_mods = {mod_aliases.get(str(m).lower(), str(m).lower()) for m in self.active_modifiers}
 
-        if key_info["id"].lower() == target_key and required_mods.issubset(current_mods):
+        if key_info["id"].lower() == target_key and current_mods == required_mods:
             self.toggle_overlay_requested.emit()
             return True
         return False
