@@ -845,15 +845,16 @@
           <div class="download-card">
             <div>
               <h3 data-i18n="dl_linux_title">Linux Mint / Ubuntu (X11)</h3>
-              <p style="color: var(--text-secondary);" data-i18n="dl_linux_desc">Available as a native system package or portable compressed archive.</p>
+              <p style="color: var(--text-secondary);" data-i18n="dl_linux_desc">Available as an AppImage, native system package, or portable compressed archive.</p>
               <ul class="download-meta">
-                <li data-i18n="dl_linux_format"><strong>Formats:</strong> <code>.deb</code> (amd64) and portable <code>.tar.gz</code></li>
+                <li data-i18n="dl_linux_format"><strong>Formats:</strong> <code>.AppImage</code> (x86_64), <code>.deb</code> (amd64), and portable <code>.tar.gz</code></li>
                 <li data-i18n="dl_linux_config"><strong>Config path:</strong> <code>~/.config/Mazkey/config.json</code></li>
+                <li data-i18n="dl_linux_appimage_note"><strong>AppImage note:</strong> <code>chmod +x</code>; targeted at <strong>X11/Xorg</strong> sessions (Wayland support is limited).</li>
               </ul>
             </div>
             <div class="btn-group">
               <a href="https://github.com/Mazhuka3D/mazkey/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-i18n="dl_linux_btn">
-                Download .deb / .tar.gz
+                Download Linux Builds
               </a>
             </div>
           </div>
@@ -943,10 +944,11 @@
         dl_win_config: "<strong>Config path:</strong> <code>%APPDATA%\Mazkey\config.json</code>",
         dl_win_btn: "Download for Windows",
         dl_linux_title: "Linux Mint / Ubuntu (X11)",
-        dl_linux_desc: "Available as a native system package or portable compressed archive.",
-        dl_linux_format: "<strong>Formats:</strong> <code>.deb</code> (amd64) and portable <code>.tar.gz</code>",
+        dl_linux_desc: "Available as an AppImage, native system package, or portable compressed archive.",
+        dl_linux_format: "<strong>Formats:</strong> <code>.AppImage</code> (x86_64), <code>.deb</code> (amd64), and portable <code>.tar.gz</code>",
         dl_linux_config: "<strong>Config path:</strong> <code>~/.config/Mazkey/config.json</code>",
-        dl_linux_btn: "Download .deb / .tar.gz",
+        dl_linux_appimage_note: "<strong>AppImage note:</strong> <code>chmod +x</code>; targeted at <strong>X11/Xorg</strong> sessions (Wayland support is limited).",
+        dl_linux_btn: "Download Linux Builds",
         license_title: "Free software under the GNU GPLv3 license",
         license_desc: "MazKey is free software: you can use, study, modify, and redistribute it under the terms of the GNU General Public License version 3 (GPLv3). Explore the source code and contribute on GitHub.",
         license_btn_read: "Read LICENSE (GPLv3)",
@@ -1002,10 +1004,11 @@
         dl_win_config: "<strong>Ruta de configuración:</strong> <code>%APPDATA%\Mazkey\config.json</code>",
         dl_win_btn: "Descargar para Windows",
         dl_linux_title: "Linux Mint / Ubuntu (X11)",
-        dl_linux_desc: "Disponible como paquete instalable del sistema o archivo comprimido portable.",
-        dl_linux_format: "<strong>Formatos:</strong> <code>.deb</code> (amd64) y <code>.tar.gz</code> portable",
+        dl_linux_desc: "Disponible como AppImage, paquete instalable del sistema o archivo comprimido portable.",
+        dl_linux_format: "<strong>Formatos:</strong> <code>.AppImage</code> (x86_64), <code>.deb</code> (amd64) y <code>.tar.gz</code> portable",
         dl_linux_config: "<strong>Ruta de configuración:</strong> <code>~/.config/Mazkey/config.json</code>",
-        dl_linux_btn: "Descargar .deb / .tar.gz",
+        dl_linux_appimage_note: "<strong>Nota AppImage:</strong> <code>chmod +x</code>; orientado a sesiones <strong>X11/Xorg</strong> (soporte en Wayland limitado).",
+        dl_linux_btn: "Descargar builds de Linux",
         license_title: "Software libre bajo licencia GNU GPLv3",
         license_desc: "MazKey es software libre: puedes usarlo, estudiarlo, modificarlo y redistribuirlo bajo los términos de la Licencia Pública General de GNU versión 3 (GPLv3). Consulta el código fuente y contribuye en GitHub.",
         license_btn_read: "Leer LICENSE (GPLv3)",
