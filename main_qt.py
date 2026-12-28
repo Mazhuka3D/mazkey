@@ -1,3 +1,5 @@
+"""Punto de entrada principal de MazKey (bandeja del sistema, overlays y configuración)."""
+
 from pathlib import Path
 import signal
 import sys
@@ -13,6 +15,12 @@ from i18n_manager import I18nManager
 from overlay_qt import KeyOverlayWindow
 from qt_capture_bridge import QtCaptureBridge
 from settings_window import SettingsWindow
+
+# main_qt.py (respaldo coherente mientras dura la transición)
+try:
+    from version import APP_VERSION
+except ImportError:
+    APP_VERSION = "2.0.0-alfa"
 
 
 def _get_user_data_dir() -> Path:
@@ -95,8 +103,10 @@ def _load_app_icon(app: QApplication) -> QIcon:
 
 
 def main() -> int:
+    """Inicializa la aplicación Qt, carga configuración y gestiona el ciclo de vida."""
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    app.setApplicationVersion(APP_VERSION)
 
     resource_dir = _get_resource_dir()
     app_dir = _get_app_dir()
@@ -104,6 +114,7 @@ def main() -> int:
     app_icon = _load_app_icon(app)
     app.setWindowIcon(app_icon)
 
+    # Carga y migración de configuración por usuario
     data_dir = _get_user_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = data_dir / "config.json"
@@ -120,6 +131,7 @@ def main() -> int:
 
     mouse_cfg = cfg.setdefault("mouse", {})
 
+    # Inicialización de localización (i18n)
     locales_dir = resource_dir / "locales"
     if not locales_dir.exists():
         locales_dir = app_dir / "locales"
@@ -127,6 +139,7 @@ def main() -> int:
     i18n = I18nManager(locales_dir=locales_dir)
     i18n.set_language(general_cfg.get("language", "system"))
 
+    # Overlays de teclado y cursor
     key_overlay = KeyOverlayWindow(cfg, i18n)
     if int(appearance_cfg.get("y", -1)) < 0:
         appearance_cfg["y"] = int(key_overlay.resolve_bottom_left_y(cfg))
@@ -137,17 +150,19 @@ def main() -> int:
         global_opacity=float(appearance_cfg.get("global_opacity", 1.0)),
     )
 
+    # Ventana de configuración (oculta al inicio)
     settings_win = SettingsWindow(cfg_mgr, i18n)
     settings_win.setWindowIcon(app_icon)
     settings_win.set_overlay_window(key_overlay)
 
-    # Arranca en segundo plano sin mostrar settings_win inicialmente
-    state = {"paused": False, "cleaning": False}
+    state = {"paused": False, "cleaning": False, "quit_requested": False}
     action_settings: QAction | None = None
     tray_toggle_action: QAction | None = None
     action_quit: QAction | None = None
+    tray: QSystemTrayIcon | None = None
 
     def _sync_tray_texts() -> None:
+        """Sincroniza etiquetas del menú de bandeja con el idioma activo y el estado de pausa."""
         if action_settings is not None:
             action_settings.setText(i18n.t("tray.settings", default="Configuración..."))
         if tray_toggle_action is not None:
@@ -159,6 +174,7 @@ def main() -> int:
             action_quit.setText(i18n.t("tray.quit", default="Salir"))
 
     def _on_config_updated(updated_cfg: dict) -> None:
+        """Propaga cambios de configuración a i18n, bandeja, overlays y puente de captura."""
         if not isinstance(updated_cfg, dict):
             return
         upd_gen = updated_cfg.get("general", {})
@@ -191,16 +207,19 @@ def main() -> int:
     )
 
     def _on_overlay_resolved_y(resolved_y: int) -> None:
+        """Sincroniza la posición vertical calculada del overlay con config y ajustes."""
         cfg.setdefault("appearance", {})["y"] = int(resolved_y)
         settings_win.set_resolved_y_from_overlay(int(resolved_y))
 
     key_overlay.resolved_y_changed.connect(_on_overlay_resolved_y)
 
-    def _on_event(ev):
+    def _on_event(ev) -> None:
+        """Envía eventos de teclado o acción al overlay si la captura no está pausada."""
         if not state["paused"]:
             key_overlay.push_event(ev)
 
-    def _on_cursor(pos, button, pressed, scroll_dir, dragging):
+    def _on_cursor(pos, button, pressed, scroll_dir, dragging) -> None:
+        """Gestiona eventos del cursor, incluyendo modo de ajuste de transparencia."""
         if state["paused"]:
             cursor_overlay.hide()
             return
@@ -215,7 +234,8 @@ def main() -> int:
             return
         cursor_overlay.on_mouse_event(pos, button, pressed, scroll_dir, dragging)
 
-    def _toggle_capture():
+    def _toggle_capture() -> None:
+        """Alterna entre captura activa y pausada ocultando/restaurando overlays."""
         state["paused"] = not state["paused"]
         if state["paused"]:
             key_overlay.hide()
@@ -227,20 +247,58 @@ def main() -> int:
         _sync_tray_texts()
 
     def _open_settings() -> None:
+        """Muestra y trae al frente la ventana de configuración."""
         settings_win.show()
         settings_win.raise_()
         settings_win.activateWindow()
 
+    # Puente de captura global conectado a overlays y atajo de pausa
     bridge = QtCaptureBridge(cfg, i18n)
     bridge.key_or_action_event.connect(_on_event)
     bridge.cursor_event.connect(_on_cursor)
     bridge.toggle_overlay_requested.connect(_toggle_capture)
 
-    tray: QSystemTrayIcon | None = None
+    def _cleanup_and_quit(*_) -> None:
+        """Detiene hilos/hooks, oculta la bandeja y cierra de forma segura."""
+        if state["cleaning"]:
+            return
+        state["cleaning"] = True
+
+        try:
+            sig_pump.stop()
+            sig_pump.deleteLater()
+        except Exception:
+            pass
+
+        for stop_fn in (bridge.stop, key_overlay.shutdown, cursor_overlay.shutdown):
+            try:
+                stop_fn()
+            except Exception:
+                pass
+
+        for win in (settings_win, key_overlay, cursor_overlay):
+            try:
+                win.hide()
+            except Exception:
+                pass
+
+        nonlocal tray
+        if tray is not None:
+            try:
+                tray.hide()
+                tray.setContextMenu(None)
+                tray.deleteLater()
+            except Exception:
+                pass
+            tray = None
+
+        app.quit()
+
+    # Bandeja del sistema (si está disponible en el escritorio)
     if QSystemTrayIcon.isSystemTrayAvailable():
         tray = QSystemTrayIcon(app)
         tray.setIcon(app_icon)
-        tray.setToolTip("Mazkey")
+        tray.setToolTip(f"Mazkey ({APP_VERSION})")
 
         tray_menu = QMenu()
 
@@ -255,79 +313,50 @@ def main() -> int:
         tray_menu.addSeparator()
 
         action_quit = QAction(i18n.t("tray.quit", default="Salir"), tray_menu)
-
-        def _cleanup_and_quit(*_):
-            if state["cleaning"]:
-                return
-            state["cleaning"] = True
-            try:
-                sig_pump.stop()
-            except Exception:
-                pass
-            if tray is not None:
-                try:
-                    tray.hide()
-                except Exception:
-                    pass
-            try:
-                bridge.stop()
-            except Exception:
-                pass
-            try:
-                key_overlay.shutdown()
-            except Exception:
-                pass
-            try:
-                cursor_overlay.shutdown()
-            except Exception:
-                pass
-            app.quit()
-
         action_quit.triggered.connect(_cleanup_and_quit)
         tray_menu.addAction(action_quit)
         tray_menu.aboutToShow.connect(_sync_tray_texts)
         _sync_tray_texts()
 
         def _on_tray_activated(reason: QSystemTrayIcon.ActivationReason) -> None:
+            """Abre la ventana de configuración al hacer doble clic en el icono."""
             if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
                 _open_settings()
 
         tray.activated.connect(_on_tray_activated)
         tray.setContextMenu(tray_menu)
         tray.show()
-    else:
-        def _cleanup_and_quit(*_):
-            if state["cleaning"]:
-                return
-            state["cleaning"] = True
-            try:
-                sig_pump.stop()
-            except Exception:
-                pass
-            try:
-                bridge.stop()
-            except Exception:
-                pass
-            try:
-                key_overlay.shutdown()
-            except Exception:
-                pass
-            try:
-                cursor_overlay.shutdown()
-            except Exception:
-                pass
-            app.quit()
 
-    signal.signal(signal.SIGINT, _cleanup_and_quit)
+
+    def _request_quit_from_signal(*_) -> None:
+        """Marca la salida pendiente para que Qt la ejecute en su propio hilo."""
+        state["quit_requested"] = True
+
+    def _pump_signals() -> None:
+        """Despierta el bucle de Qt y atiende peticiones de salida por señal."""
+        if state["quit_requested"]:
+            state["quit_requested"] = False
+            _cleanup_and_quit()
+
+    # Señales del SO y bombeo periódico para permitir Ctrl+C sin reentrancia
+    signal.signal(signal.SIGINT, _request_quit_from_signal)
     if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, _cleanup_and_quit)
+        signal.signal(signal.SIGTERM, _request_quit_from_signal)
 
-    # Permite que el bucle de Qt atienda señales de Python periódicamente
     sig_pump = QTimer()
-    sig_pump.timeout.connect(lambda: None)
+    sig_pump.timeout.connect(_pump_signals)
     sig_pump.start(100)
 
     app.aboutToQuit.connect(_cleanup_and_quit)
+
+    bridge.start()
+    try:
+        return app.exec()
+    except KeyboardInterrupt:
+        _cleanup_and_quit()
+        return 0
+    finally:
+        _cleanup_and_quit()
 
     bridge.start()
     try:

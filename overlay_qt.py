@@ -4,12 +4,13 @@ from collections import deque
 from typing import Deque, Optional, Tuple
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from event_model import VisualEvent
 from i18n_manager import I18nManager
 from key_renderer import KeyRenderer, rgba_to_qcolor
+from render.animations import AnimationFrame, evaluate_animation, transition_durations
 
 
 class KeyOverlayWindow(QWidget):
@@ -132,7 +133,6 @@ class KeyOverlayWindow(QWidget):
 
         has_content = bool(self.events or self.preview_pinned)
         if orientation_changed and self.isVisible() and has_content and self.enabled and not self.paused_by_fullscreen:
-            # Inicia fade out antes de aplicar el cambio de orientación y geometría
             self._pending_config = config
             self._orient_transition_phase = "fade_out"
             return
@@ -177,11 +177,6 @@ class KeyOverlayWindow(QWidget):
 
         self.resolved_y_changed.emit(int(resolved_y))
         return int(resolved_y)
-
-        self._orient_transition_phase = "none"
-        self._pending_config = None
-        self._transition_factor = 1.0
-        self._commit_config_now(config)
 
     def current_key_screen_rect(self) -> QRect:
         """Devuelve el QRect global real de la última tecla mostrada (o del slot de referencia)."""
@@ -385,7 +380,6 @@ class KeyOverlayWindow(QWidget):
             width = min(max_avail_w, max(280, int(cap_w + pad)))
             desired_h = int(max_rows * cap_h + max(0, max_rows - 1) * spacing + pad)
             height = min(max_avail_h, max(96, desired_h))
-            # Mantiene la tecla más reciente anclada en base_y y la pila crece hacia arriba
             abs_y = base_y + int(cap_h) - height + pad
 
         if abs_x + width > mon_rect.right() - bottom_pad:
@@ -467,23 +461,85 @@ class KeyOverlayWindow(QWidget):
         if changed or self.isVisible() or self._orient_transition_phase != "none":
             self.update()
 
-    def _item_progress(self, created_ts: float, last_touch_ts: float, now: float) -> Tuple[float, float]:
-        """Devuelve (enter_progress [0..1], fade_alpha [0..1])."""
+    def _item_frame(self, created_ts: float, last_touch_ts: float, now: float) -> AnimationFrame:
+        """Evalúa el frame de animación usando el catálogo de render.animations."""
         app_cfg = self.config.get("appearance", {})
         duration = max(0.2, float(app_cfg.get("duration_sec", 2.0)))
-        speed = max(0.05, min(1.0, float(app_cfg.get("animation_speed", 0.25))))
+        speed = max(0.0, min(1.0, float(app_cfg.get("animation_speed", 0.25))))
+        style = str(app_cfg.get("animation_style", "fade"))
 
-        enter_time = max(0.06, 0.35 * (1.1 - speed * 0.7))
-        enter_p = max(0.0, min(1.0, (now - created_ts) / enter_time))
-
+        enter_sec, exit_sec = transition_durations(speed, duration)
+        elapsed_since_create = max(0.0, now - created_ts)
         elapsed_idle = max(0.0, now - last_touch_ts)
-        fade_window = min(0.45, duration * 0.35)
-        if elapsed_idle <= duration - fade_window:
-            alpha = 1.0
-        else:
-            alpha = max(0.0, (duration - elapsed_idle) / max(0.01, fade_window))
 
-        return enter_p, alpha
+        if elapsed_idle >= duration - exit_sec and not self.preview_pinned:
+            exit_p = (elapsed_idle - (duration - exit_sec)) / max(0.01, exit_sec)
+            return evaluate_animation(style, phase="exit", progress=exit_p, speed=speed)
+
+        if elapsed_since_create < enter_sec:
+            enter_p = elapsed_since_create / max(0.01, enter_sec)
+            return evaluate_animation(style, phase="enter", progress=enter_p, speed=speed)
+
+        return evaluate_animation(style, phase="hold", progress=1.0, speed=speed)
+
+    def _paint_key_item(
+        self,
+        painter: QPainter,
+        rect: QRectF,
+        ev: VisualEvent,
+        frame: AnimationFrame,
+    ) -> None:
+        """Dibuja un ítem de teclado aplicando opacidad, escala, desplazamiento y desenfoque."""
+        if frame.opacity <= 0.01:
+            return
+
+        painter.save()
+        painter.setOpacity(frame.opacity)
+
+        cx = rect.x() + frame.offset_x
+        cy = rect.y() + frame.offset_y
+        w = rect.width()
+        h = rect.height()
+
+        if frame.scale != 1.0:
+            center = QPoint(int(cx + w / 2.0), int(cy + h / 2.0))
+            painter.translate(center)
+            painter.scale(frame.scale, frame.scale)
+            painter.translate(-center)
+
+        target_rect = QRectF(cx, cy, w, h)
+
+        if frame.blur_radius > 0.2:
+            iw = max(1, int(round(w)))
+            ih = max(1, int(round(h)))
+            pm = QPixmap(iw, ih)
+            pm.fill(Qt.GlobalColor.transparent)
+
+            pm_painter = QPainter(pm)
+            pm_painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            pm_painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+            self.renderer.paint(pm_painter, QRectF(0.0, 0.0, float(iw), float(ih)), ev)
+            pm_painter.end()
+
+            # Factor suave según blur_radius (0..8 px -> 1.0..0.35 de escala)
+            ratio = max(0.35, 1.0 - (min(8.0, frame.blur_radius) / 12.0))
+            small = pm.scaled(
+                max(1, int(round(iw * ratio))),
+                max(1, int(round(ih * ratio))),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            blurred = small.scaled(
+                iw,
+                ih,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap(target_rect.toRect(), blurred)
+        else:
+            self.renderer.paint(painter, target_rect, ev)
+
+        painter.restore()
 
     def paintEvent(self, event) -> None:
         if not self.enabled or self.paused_by_fullscreen or not self.events:
@@ -495,13 +551,11 @@ class KeyOverlayWindow(QWidget):
 
         now = time.monotonic()
         gen_cfg = self.config.get("general", {})
-        app_cfg = self.config.get("appearance", {})
         kb_cfg = self.config.get("keyboard", {})
 
         history_enabled = bool(gen_cfg.get("history_enabled", True))
         max_keep = self._history_limit()
         orientation = str(gen_cfg.get("history_orientation", "vertical")).lower()
-        anim_style = str(app_cfg.get("animation_style", "fade"))
 
         items = list(self.events)[-max_keep:] if history_enabled else [self.events[-1]]
         spacing = 10
@@ -534,31 +588,16 @@ class KeyOverlayWindow(QWidget):
             cursor_y = float(margin)
 
             for (ev, created_ts, last_touch_ts), (cap_w, cap_h) in zip(items, clamped_sizes):
-                enter_p, alpha = self._item_progress(created_ts, last_touch_ts, now)
-                if alpha <= 0.01:
+                frame = self._item_frame(created_ts, last_touch_ts, now)
+                if frame.opacity <= 0.01:
                     continue
 
                 if cursor_x > float(margin) and cursor_x + cap_w > self.width() - margin:
                     cursor_x = float(margin)
                     cursor_y += cap_h + spacing
 
-                dx = (1.0 - enter_p) * 24.0 if anim_style == "slide" else 0.0
-                scale = (0.84 + 0.16 * enter_p) if anim_style == "zoom" else 1.0
-
-                painter.save()
-                painter.setOpacity(alpha)
-
-                cx = cursor_x + dx
-                cy = cursor_y
-                if scale != 1.0:
-                    center = QPoint(int(cx + cap_w / 2.0), int(cy + cap_h / 2.0))
-                    painter.translate(center)
-                    painter.scale(scale, scale)
-                    painter.translate(-center)
-
-                rect = QRectF(cx, cy, cap_w, cap_h)
-                self.renderer.paint(painter, rect, ev)
-                painter.restore()
+                rect = QRectF(cursor_x, cursor_y, cap_w, cap_h)
+                self._paint_key_item(painter, rect, ev, frame)
 
                 cursor_x += cap_w + spacing
         else:
@@ -585,25 +624,10 @@ class KeyOverlayWindow(QWidget):
             for (ev, created_ts, last_touch_ts), (cap_w, cap_h) in reversed(list(zip(items, clamped_sizes))):
                 top_y = cursor_bottom - cap_h
 
-                enter_p, alpha = self._item_progress(created_ts, last_touch_ts, now)
-                if alpha > 0.01:
-                    dy = (1.0 - enter_p) * 16.0 if anim_style == "slide" else 0.0
-                    scale = (0.84 + 0.16 * enter_p) if anim_style == "zoom" else 1.0
-
-                    painter.save()
-                    painter.setOpacity(alpha)
-
-                    cx = float(margin)
-                    cy = top_y + dy
-                    if scale != 1.0:
-                        center = QPoint(int(cx + cap_w / 2.0), int(cy + cap_h / 2.0))
-                        painter.translate(center)
-                        painter.scale(scale, scale)
-                        painter.translate(-center)
-
-                    rect = QRectF(cx, cy, cap_w, cap_h)
-                    self.renderer.paint(painter, rect, ev)
-                    painter.restore()
+                frame = self._item_frame(created_ts, last_touch_ts, now)
+                if frame.opacity > 0.01:
+                    rect = QRectF(float(margin), top_y, cap_w, cap_h)
+                    self._paint_key_item(painter, rect, ev, frame)
 
                 cursor_bottom = top_y - spacing
 

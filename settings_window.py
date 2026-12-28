@@ -1,12 +1,11 @@
+"""Ventana de configuración de MazKey v2 (sin marco, temas, traducciones y previsualización)."""
+
 import sys
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-from event_model import VisualEvent
-from key_renderer import KeyRenderer
-
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -23,6 +22,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QStackedWidget,
@@ -30,16 +30,108 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config_manager import COLOR_PRESETS, STYLE_PRESETS, ConfigManager
-from i18n_manager import I18nManager
-from key_renderer import rgba_to_qcolor
+from config_manager import ConfigManager
 
-APP_VERSION = "1.2.0-beta"
+try:
+    from config_manager import COLOR_PRESETS, STYLE_PRESETS
+except ImportError:
+    COLOR_PRESETS = {
+        "Mazhuka": {
+            "normal_primary": [64, 64, 64, 240],
+            "normal_secondary": [33, 33, 33, 245],
+            "modifier_primary": [30, 58, 138, 255],
+            "modifier_secondary": [23, 37, 84, 255],
+            "border_color": [68, 68, 68, 255],
+            "modifier_border_color": [96, 165, 250, 255],
+            "text_color": [249, 216, 1, 255],
+        }
+    }
+    STYLE_PRESETS = {}
+
+from event_model import VisualEvent
+from i18n_manager import I18nManager
+from key_renderer import KeyRenderer, rgba_to_qcolor
+
+try:
+    from version import APP_VERSION, APP_VERSION_SHORT
+except ImportError:
+    APP_VERSION = "2.0.0-alfa"
+    APP_VERSION_SHORT = "2.0.0"
+
+try:
+    from ui.themes import (
+        ABOUT_FIXED_PALETTE,
+        THEME_PRESETS,
+        build_settings_qss,
+        resolve_theme,
+    )
+except ImportError:
+    ABOUT_FIXED_PALETTE = {
+        "bg_primary": "#141518",
+        "bg_card": "#1B1D21",
+        "border_group": "rgba(249, 216, 1, 55)",
+        "accent": "#F9D801",
+        "text_primary": "#F4F4F5",
+        "text_muted": "#A1A1AA",
+    }
+    THEME_PRESETS = {
+        "mazhuka_studio": None,
+        "studio_slate": None,
+        "oled_pitch": None,
+        "high_contrast": None,
+    }
+    build_settings_qss = None
+    resolve_theme = None
+
+WINDOW_THEME_LABELS = {
+    "mazhuka_studio": "Mazhuka Studio",
+    "studio_slate": "Studio Slate",
+    "oled_pitch": "OLED Pitch",
+    "high_contrast": "High Contrast",
+}
+
+try:
+    from ui.widgets.numeric_scrub import NumericScrubControl, refresh_widget_style
+except ImportError:
+    NumericScrubControl = None
+
+    def refresh_widget_style(widget: QWidget) -> None:
+        style = widget.style()
+        style.unpolish(widget)
+        style.polish(widget)
+        widget.update()
+
+try:
+    from ui.widgets.accordion import AccordionGroup, AccordionSection
+except ImportError:
+    AccordionGroup = None
+    AccordionSection = None
+
+try:
+    from ui.widgets.toggle_switch import LabeledToggleSwitch, ToggleSwitch
+except ImportError:
+    ToggleSwitch = None
+    LabeledToggleSwitch = None
+
+try:
+    from render.key_presets import resolve_key_preset
+except ImportError:
+    resolve_key_preset = None
+
+from render.color_combos import COLOR_PRESETS, _rgba_to_hex_rgb, _hex_rgb_to_rgba
+
+try:
+    from ui.widgets.key_style_strip import KeyStyleStripWidget
+except ImportError:
+    KeyStyleStripWidget = None
+
 DISCORD_INVITE_URL = "https://discord.gg/KaQ8VeV4zz"
-GITHUB_WEB_URL = "[https://mazhuka3d.github.io/mazkey/](https://mazhuka3d.github.io/mazkey/)"
-YOUTUBE_CHANNEL_URL = "[https://www.youtube.com/@Mazkey-oficial](https://www.youtube.com/@Mazkey-oficial)"
+GITHUB_WEB_URL = "https://mazhuka3d.github.io/mazkey/"
+YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@Mazkey-oficial"
+
 
 def _detect_system_dark() -> bool:
+    """Detecta si el sistema operativo está configurado en modo oscuro."""
     if sys.platform == "win32":
         try:
             import winreg
@@ -54,13 +146,39 @@ def _detect_system_dark() -> bool:
             return True
     return True
 
+def _ensure_spin_arrow_svgs(color_hex: str) -> tuple[str, str]:
+    """Crea (o actualiza) dos SVG limpios de flecha arriba/abajo para QSpinBox."""
+    import os
+    import tempfile
 
+    safe_col = color_hex.replace("#", "").strip() or "EAEAEA"
+    tmp_dir = tempfile.gettempdir()
+    up_path = os.path.join(tmp_dir, f"mazkey_spin_up_{safe_col}.svg")
+    down_path = os.path.join(tmp_dir, f"mazkey_spin_down_{safe_col}.svg")
+
+    if not os.path.exists(up_path):
+        with open(up_path, "w", encoding="utf-8") as f:
+            f.write(
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+                f'<polygon points="5,2 9,8 1,8" fill="{color_hex}"/></svg>'
+            )
+    if not os.path.exists(down_path):
+        with open(down_path, "w", encoding="utf-8") as f:
+            f.write(
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+                f'<polygon points="1,2 9,2 5,8" fill="{color_hex}"/></svg>'
+            )
+
+    return up_path.replace("\\", "/"), down_path.replace("\\", "/")
+
+# ---------------- Controles numéricos con arrastre ----------------
 class ScrubSpinBox(QSpinBox):
     """Permite arrastrar en cualquier punto del cuadro (Shift = precisión fina) y editar al clic simple."""
 
     value_scrubbed = Signal(int)
 
     def __init__(self, parent: Optional[QWidget] = None, fine_step: int = 1):
+        """Inicializa el spinbox numérico con soporte de arrastre horizontal."""
         super().__init__(parent)
         self.fine_step = max(1, fine_step)
         self._potential_drag = False
@@ -68,12 +186,24 @@ class ScrubSpinBox(QSpinBox):
         self._press_x = 0
         self._last_x = 0
         self._accum = 0.0
-        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setProperty("scrubbing", False)
         if self.lineEdit():
             self.lineEdit().setCursor(Qt.CursorShape.SizeHorCursor)
             self.lineEdit().installEventFilter(self)
 
+    def mouseMoveEvent(self, event) -> None:
+        if self.lineEdit() and self.lineEdit().geometry().contains(event.position().toPoint()):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.unsetCursor()
+        super().leaveEvent(event)
+
     def eventFilter(self, obj, event) -> bool:
+        """Intercepta eventos del editor interno para distinguir clic de arrastre."""
         if obj is self.lineEdit():
             et = event.type()
             if et == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
@@ -91,7 +221,13 @@ class ScrubSpinBox(QSpinBox):
                 return True
         return super().eventFilter(obj, event)
 
+    def _set_scrubbing_active(self, active: bool) -> None:
+        if bool(self.property("scrubbing")) != active:
+            self.setProperty("scrubbing", active)
+            refresh_widget_style(self)
+
     def _handle_press(self, gx: int) -> None:
+        """Registra la posición inicial de un posible arrastre."""
         self._potential_drag = True
         self._dragging = False
         self._press_x = gx
@@ -99,11 +235,13 @@ class ScrubSpinBox(QSpinBox):
         self._accum = 0.0
 
     def _handle_move(self, gx: int, modifiers: Qt.KeyboardModifier) -> bool:
+        """Actualiza el valor proporcionalmente al desplazamiento horizontal."""
         if not self._potential_drag:
             return False
         if not self._dragging and abs(gx - self._press_x) >= 4:
             self._dragging = True
             self._last_x = gx
+            self._set_scrubbing_active(True)
         if not self._dragging:
             return True
 
@@ -124,9 +262,11 @@ class ScrubSpinBox(QSpinBox):
         return True
 
     def _handle_release(self) -> None:
+        """Limpia el estado de arrastre al soltar el botón."""
         self._potential_drag = False
         self._dragging = False
         self._accum = 0.0
+        self._set_scrubbing_active(False)
 
 
 class ScrubDoubleSpinBox(QDoubleSpinBox):
@@ -140,6 +280,7 @@ class ScrubDoubleSpinBox(QDoubleSpinBox):
         normal_delta_per_px: float = 0.025,
         fine_delta_per_px: float = 0.0025,
     ):
+        """Inicializa el spinbox decimal con tasas de arrastre normal y fina."""
         super().__init__(parent)
         self.normal_delta_per_px = normal_delta_per_px
         self.fine_delta_per_px = fine_delta_per_px
@@ -147,12 +288,24 @@ class ScrubDoubleSpinBox(QDoubleSpinBox):
         self._dragging = False
         self._press_x = 0
         self._last_x = 0
-        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setProperty("scrubbing", False)
         if self.lineEdit():
             self.lineEdit().setCursor(Qt.CursorShape.SizeHorCursor)
             self.lineEdit().installEventFilter(self)
 
+    def mouseMoveEvent(self, event) -> None:
+        if self.lineEdit() and self.lineEdit().geometry().contains(event.position().toPoint()):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.unsetCursor()
+        super().leaveEvent(event)
+
     def eventFilter(self, obj, event) -> bool:
+        """Intercepta eventos del editor interno para distinguir clic de arrastre."""
         if obj is self.lineEdit():
             et = event.type()
             if et == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
@@ -170,18 +323,26 @@ class ScrubDoubleSpinBox(QDoubleSpinBox):
                 return True
         return super().eventFilter(obj, event)
 
+    def _set_scrubbing_active(self, active: bool) -> None:
+        if bool(self.property("scrubbing")) != active:
+            self.setProperty("scrubbing", active)
+            refresh_widget_style(self)
+
     def _handle_press(self, gx: int) -> None:
+        """Registra la posición inicial del arrastre decimal."""
         self._potential_drag = True
         self._dragging = False
         self._press_x = gx
         self._last_x = gx
 
     def _handle_move(self, gx: int, modifiers: Qt.KeyboardModifier) -> bool:
+        """Ajusta el valor decimal según el desplazamiento horizontal y Shift."""
         if not self._potential_drag:
             return False
         if not self._dragging and abs(gx - self._press_x) >= 4:
             self._dragging = True
             self._last_x = gx
+            self._set_scrubbing_active(True)
         if not self._dragging:
             return True
 
@@ -197,21 +358,25 @@ class ScrubDoubleSpinBox(QDoubleSpinBox):
         return True
 
     def _handle_release(self) -> None:
+        """Finaliza el estado de arrastre decimal."""
         self._potential_drag = False
         self._dragging = False
+        self._set_scrubbing_active(False)
 
 
+# ---------------- Captura de atajos y controles gráficos ----------------
 class ShortcutCaptureEdit(QLineEdit):
     """Captura combinaciones de teclas o una tecla individual con feedback visual de foco."""
 
     shortcut_captured = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None, i18n: Optional[I18nManager] = None):
+        """Configura el campo de captura de atajos."""
         super().__init__(parent)
         self._i18n = i18n
         self._saved_shortcut: str = ""
         self._dark_theme: bool = True
-        self.setFont(QFont("Segoe UI", 10))
+        self.setFont(QFont("Segoe UI", 10.5))
         self.setReadOnly(True)
         self.setCursor(Qt.CursorShape.IBeamCursor)
         self.refresh_texts()
@@ -354,39 +519,92 @@ class ShortcutCaptureEdit(QLineEdit):
 
 
 class GradientDirectionButton(QPushButton):
-    """Botón gráfico sin texto que dibuja la dirección del gradiente."""
+    """Botón de dirección de gradiente con degradado real y acento corporativo."""
 
     def __init__(self, mode: str, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.mode = mode  # "horizontal" | "vertical" | "diagonal"
+        self._inverted: bool = False
+        self._accent_hex: str = "#F9D801"
+        self._dark: bool = True
         self.setCheckable(True)
-        self.setFixedSize(48, 34)
+        self.setFixedSize(48, 28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def set_gradient_state(
+        self,
+        inverted: bool,
+        accent_hex: Optional[str] = None,
+        dark: Optional[bool] = None,
+    ) -> None:
+        self._inverted = bool(inverted)
+        if accent_hex:
+            self._accent_hex = accent_hex
+        if dark is not None:
+            self._dark = bool(dark)
+        self.update()
+
+    def _endpoints(self, rect: QRectF) -> tuple[QPointF, QPointF]:
+        if self.mode == "vertical":
+            start = QPointF(rect.center().x(), rect.top())
+            end = QPointF(rect.center().x(), rect.bottom())
+        elif self.mode == "diagonal":
+            start = rect.topLeft()
+            end = rect.bottomRight()
+        else:  # "horizontal"
+            start = QPointF(rect.left(), rect.center().y())
+            end = QPointF(rect.right(), rect.center().y())
+
+        if self._inverted:
+            return end, start
+        return start, end
+
     def paintEvent(self, event) -> None:
+        _ = event
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        rect = QRect(1, 1, self.width() - 2, self.height() - 2)
-        bg = QColor(59, 130, 246, 200) if self.isChecked() else QColor(100, 116, 139, 120)
-        border = QColor(147, 197, 253, 250) if self.isChecked() else QColor(148, 163, 184, 160)
+            rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+            radius = 6.0
+            path = QPainterPath()
+            path.addRoundedRect(rect, radius, radius)
 
-        painter.setBrush(bg)
-        painter.setPen(QPen(border, 2.0))
-        painter.drawRoundedRect(rect, 7, 7)
+            start, end = self._endpoints(rect)
+            grad = QLinearGradient(start, end)
 
-        painter.setPen(QPen(QColor(255, 255, 255, 250), 2.4))
-        cx, cy = self.width() / 2.0, self.height() / 2.0
-        if self.mode == "horizontal":
-            painter.drawLine(int(cx - 12), int(cy), int(cx + 12), int(cy))
-        elif self.mode == "vertical":
-            painter.drawLine(int(cx), int(cy - 10), int(cx), int(cy + 10))
-        else:
-            painter.drawLine(int(cx - 10), int(cy - 8), int(cx + 10), int(cy + 8))
+            accent = QColor(self._accent_hex)
+            if not accent.isValid():
+                accent = QColor("#F9D801")
+            accent_soft = QColor(accent)
+            accent_soft.setAlpha(205 if self._dark else 185)
+
+            if self._dark:
+                base_start = QColor(24, 27, 34, 255)
+                base_end = QColor(58, 63, 76, 255)
+            else:
+                base_start = QColor(236, 239, 244, 255)
+                base_end = QColor(203, 213, 225, 255)
+
+            grad.setColorAt(0.0, base_start)
+            grad.setColorAt(0.55, accent_soft)
+            grad.setColorAt(1.0, base_end)
+
+            painter.fillPath(path, grad)
+
+            if self.isChecked():
+                pen = QPen(accent, 2.0)
+            else:
+                border_col = QColor(148, 163, 184, 140) if self._dark else QColor(100, 116, 139, 150)
+                pen = QPen(border_col, 1.0)
+            painter.setPen(pen)
+            painter.drawPath(path)
+        finally:
+            painter.end()
 
 
 class ColorButton(QPushButton):
-    """Casillero de color RGBA con contraste de texto garantizado y selector opaco."""
+    """Casillero de color que muestra #RRGGBB preservando el canal alfa internamente."""
 
     color_changed = Signal(list)
 
@@ -411,41 +629,45 @@ class ColorButton(QPushButton):
         self.update()
 
     def paintEvent(self, event) -> None:
+        _ = event
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        r, g, b, a = self._rgba
-        rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
+            r, g, b, a = self._rgba
+            rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
 
-        base_panel = QColor(30, 41, 59, 255) if self._panel_dark else QColor(241, 245, 249, 255)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 7.0, 7.0)
+            base_panel = QColor(30, 41, 59, 255) if self._panel_dark else QColor(241, 245, 249, 255)
+            path = QPainterPath()
+            path.addRoundedRect(rect, 7.0, 7.0)
 
-        painter.fillPath(path, base_panel)
-        painter.fillPath(path, QColor(r, g, b, a))
+            painter.fillPath(path, base_panel)
+            painter.fillPath(path, QColor(r, g, b, a))
 
-        border_col = QColor(148, 163, 184, 210) if self.isEnabled() else QColor(100, 116, 139, 110)
-        painter.setPen(QPen(border_col, 1.4))
-        painter.drawPath(path)
+            border_col = QColor(148, 163, 184, 210) if self.isEnabled() else QColor(100, 116, 139, 110)
+            painter.setPen(QPen(border_col, 1.4))
+            painter.drawPath(path)
 
-        alpha_f = max(0.0, min(1.0, a / 255.0))
-        bg_ref = 30.0 if self._panel_dark else 241.0
-        eff_r = r * alpha_f + bg_ref * (1.0 - alpha_f)
-        eff_g = g * alpha_f + bg_ref * (1.0 - alpha_f)
-        eff_b = b * alpha_f + bg_ref * (1.0 - alpha_f)
-        luminance = 0.299 * eff_r + 0.587 * eff_g + 0.114 * eff_b
+            alpha_f = max(0.0, min(1.0, a / 255.0))
+            bg_ref = 30.0 if self._panel_dark else 241.0
+            eff_r = r * alpha_f + bg_ref * (1.0 - alpha_f)
+            eff_g = g * alpha_f + bg_ref * (1.0 - alpha_f)
+            eff_b = b * alpha_f + bg_ref * (1.0 - alpha_f)
+            luminance = 0.299 * eff_r + 0.587 * eff_g + 0.114 * eff_b
 
-        fg = QColor("#0F172A") if luminance > 145.0 else QColor("#F8FAFC")
-        halo = QColor(255, 255, 255, 190) if fg.red() < 50 else QColor(15, 23, 42, 190)
+            fg = QColor("#0F172A") if luminance > 145.0 else QColor("#F8FAFC")
+            halo = QColor(255, 255, 255, 190) if fg.red() < 50 else QColor(15, 23, 42, 190)
 
-        label = f"RGBA({r}, {g}, {b}, {a})"
-        f = QFont("Segoe UI", 10, QFont.Weight.Bold)
-        painter.setFont(f)
+            label = _rgba_to_hex_rgb(self._rgba)
+            f = QFont("Segoe UI", 10, QFont.Weight.Bold)
+            painter.setFont(f)
 
-        painter.setPen(halo)
-        painter.drawText(rect.adjusted(1.0, 1.0, 1.0, 1.0), Qt.AlignmentFlag.AlignCenter, label)
-        painter.setPen(fg)
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+            painter.setPen(halo)
+            painter.drawText(rect.adjusted(1.0, 1.0, 1.0, 1.0), Qt.AlignmentFlag.AlignCenter, label)
+            painter.setPen(fg)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+        finally:
+            painter.end()
 
     def _pick_color(self) -> None:
         initial = rgba_to_qcolor(self._rgba)
@@ -504,6 +726,7 @@ class PositionPickerOverlay(QWidget):
         return self._base_rel_x + dx, self._base_rel_y + dy
 
     def paintEvent(self, event) -> None:
+        _ = event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRect(1, 1, self.width() - 2, self.height() - 2)
@@ -562,7 +785,7 @@ class TabNavButton(QPushButton):
         super().__init__(parent)
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(76)
+        self.setMinimumHeight(84)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 6, 4, 6)
@@ -574,7 +797,7 @@ class TabNavButton(QPushButton):
         self.icon_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self.text_lbl = QLabel(text)
-        self.text_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
+        self.text_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
         self.text_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
@@ -584,22 +807,27 @@ class TabNavButton(QPushButton):
     def set_label_text(self, text: str) -> None:
         self.text_lbl.setText(text)
 
-    def apply_tab_theme(self, fg: str, muted: str, sel_bg: str, hover_bg: str) -> None:
+    def apply_tab_theme(self, fg: str, muted: str, sel_bg: str, hover_bg: str, sel_fg: str = "#FFFFFF") -> None:
         icon_f = QFont("Segoe UI Symbol", 18)
-        txt_f = QFont("Segoe UI", 9, QFont.Weight.DemiBold)
+        checked = self.isChecked()
+        txt_f = QFont("Segoe UI", 11, QFont.Weight.Bold if checked else QFont.Weight.DemiBold)
         self.icon_lbl.setFont(icon_f)
         self.text_lbl.setFont(txt_f)
 
-        checked = self.isChecked()
-        icon_color = "#FFFFFF" if checked else fg
-        txt_color = "#FFFFFF" if checked else muted
+        icon_color = sel_fg if checked else fg
+        txt_color = sel_fg if checked else muted
+        txt_weight = 700 if checked else 600
 
-        self.icon_lbl.setStyleSheet(f"background: transparent; border: none; color: {icon_color}; font-size: 18pt;")
-        self.text_lbl.setStyleSheet(f"background: transparent; border: none; color: {txt_color}; font-size: 9pt;")
+        self.icon_lbl.setStyleSheet(
+            f"background: transparent; border: none; color: {icon_color}; font-size: 18pt;"
+        )
+        self.text_lbl.setStyleSheet(
+            f"background: transparent; border: none; color: {txt_color}; font-size: 11pt; font-weight: {txt_weight};"
+        )
         self.setStyleSheet(
-            f"TabNavButton {{ background: transparent; border: none; border-radius: 9px; color: {muted}; font-size: 9pt; }}"
+            f"TabNavButton {{ background: transparent; border: none; border-radius: 9px; color: {muted}; font-size: 11pt; }}"
             f"TabNavButton:hover:!checked {{ background-color: {hover_bg}; color: {fg}; }}"
-            f"TabNavButton:checked {{ background-color: {sel_bg}; color: #FFFFFF; }}"
+            f"TabNavButton:checked {{ background-color: {sel_bg}; color: {sel_fg}; }}"
         )
 
 
@@ -616,7 +844,7 @@ class MazKeyLogoWidget(QWidget):
             "text": {
                 "font_size": 34,
                 "variant": "contracted",
-                "color": pal.get("text_color", [244, 244, 245, 255]),
+                "color": pal.get("text_color", [249, 216, 1, 255]),
             },
             "layout": {
                 "show_icons": False,
@@ -632,7 +860,7 @@ class MazKeyLogoWidget(QWidget):
                 "enabled": True,
                 "width": 2.0,
                 "radius": 14.0,
-                "color": pal.get("border_color", [113, 113, 122, 255]),
+                "color": pal.get("border_color", [68, 68, 68, 255]),
             },
             "background": {
                 "enabled": False,
@@ -649,6 +877,7 @@ class MazKeyLogoWidget(QWidget):
         )
 
     def paintEvent(self, event) -> None:
+        _ = event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
@@ -657,6 +886,7 @@ class MazKeyLogoWidget(QWidget):
         self._renderer.paint(painter, rect, self._event)
 
 
+# ---------------- Ventana principal de configuración ----------------
 class SettingsWindow(QWidget):
     """Ventana sin marco con transparencia ~88%, barra vertical de iconos y controles opacos."""
 
@@ -674,19 +904,20 @@ class SettingsWindow(QWidget):
         self._win_drag_offset: Optional[QPoint] = None
         self._normal_geometry: Optional[QRect] = None
         self._is_dark = True
+        self._active_palette = resolve_theme("mazhuka_studio", "dark") if callable(resolve_theme) else None
 
-        self.setFont(QFont("Segoe UI", 10))
+        self.setObjectName("SettingsRoot")
+        self.setFont(QFont("Segoe UI", 10.5))
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setWindowTitle("Mazkey")
+        self.setWindowTitle(f"Mazkey — {APP_VERSION}")
         self.resize(870, 730)
 
         self._build_ui()
         self.load_from_config()
-        self._apply_window_theme()
 
     def paintEvent(self, event) -> None:
-        """Pinta el fondo translúcido al ~88% de opacidad sobre lo que haya detrás."""
+        _ = event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -694,7 +925,12 @@ class SettingsWindow(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, 14.0, 14.0)
 
-        if self._is_dark:
+        if self._active_palette is not None:
+            base_col = QColor(self._active_palette.window_bg)
+            border_col = QColor(self._active_palette.border)
+            fill = QColor(base_col.red(), base_col.green(), base_col.blue(), 228)
+            border = QColor(border_col.red(), border_col.green(), border_col.blue(), 140)
+        elif self._is_dark:
             fill = QColor(15, 23, 42, 224)
             border = QColor(255, 255, 255, 55)
         else:
@@ -716,6 +952,146 @@ class SettingsWindow(QWidget):
 
     def _about_label_text(self) -> str:
         return self._tr("tabs.about", "Acerca de", "About")
+
+    def _bind_scrub_label(self, label: QLabel, control: Any) -> None:
+        """Activa el scrub desde la etiqueta si el control expone attach_scrub_label."""
+        if control is not None and hasattr(control, "attach_scrub_label"):
+            control.attach_scrub_label(label)
+
+    def _create_toggle_row(
+        self,
+        label: str,
+        tooltip: str = "",
+        checked: bool = False,
+        label_on_right: bool = False,
+        parent: Optional[QWidget] = None,
+    ) -> QWidget:
+        """Crea un LabeledToggleSwitch si está disponible o un QCheckBox compatible."""
+        palette = self._active_palette
+        if LabeledToggleSwitch is not None:
+            w = LabeledToggleSwitch(
+                label=label,
+                checked=checked,
+                tooltip=tooltip,
+                label_on_right=label_on_right,
+                palette=palette,
+                parent=parent,
+            )
+            return w
+        if ToggleSwitch is not None:
+            w = ToggleSwitch(checked=checked, tooltip=tooltip, palette=palette, parent=parent)
+            return w
+        cb = QCheckBox(label, parent)
+        cb.setChecked(bool(checked))
+        if tooltip:
+            cb.setToolTip(tooltip)
+        return cb
+
+    def _create_switch_widget(
+        self,
+        checked: bool = False,
+        tooltip: str = "",
+        parent: Optional[QWidget] = None,
+    ) -> QWidget:
+        """Crea un ToggleSwitch puro (sin etiqueta) o un QCheckBox como alternativa."""
+        if ToggleSwitch is not None:
+            return ToggleSwitch(
+                checked=checked,
+                tooltip=tooltip,
+                palette=self._active_palette,
+                parent=parent,
+            )
+        cb = QCheckBox("", parent)
+        cb.setChecked(bool(checked))
+        if tooltip:
+            cb.setToolTip(tooltip)
+        return cb
+
+    def _build_toggle_subsection(
+        self,
+        title: str,
+        toggle: QWidget,
+        content_widget: QWidget,
+        parent: Optional[QWidget] = None,
+    ) -> tuple[QFrame, QLabel]:
+        """Construye un bloque plegable con un interruptor ON/OFF en la cabecera."""
+        frame = QFrame(parent)
+        frame.setProperty("subToggleCard", True)
+        frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        v_lay = QVBoxLayout(frame)
+        v_lay.setContentsMargins(0, 0, 0, 0)
+        v_lay.setSpacing(0)
+
+        header = QFrame(frame)
+        header.setProperty("subToggleHeader", True)
+        h_lay = QHBoxLayout(header)
+        h_lay.setContentsMargins(10, 7, 10, 7)
+        h_lay.setSpacing(8)
+        lbl = QLabel(title, header)
+        lbl.setProperty("optionLabel", True)
+        h_lay.addWidget(lbl)
+        h_lay.addStretch(1)
+        h_lay.addWidget(toggle)
+
+        content_widget.setContentsMargins(10, 8, 10, 8)
+
+        def _sync_visible(checked: bool) -> None:
+            content_widget.setVisible(bool(checked))
+            frame.updateGeometry()
+            if getattr(self, "sec_colors_borders", None) is not None:
+                self.sec_colors_borders.updateGeometry()
+
+        toggle.toggled.connect(_sync_visible)
+        content_widget.setVisible(toggle.isChecked())
+
+        v_lay.addWidget(header)
+        v_lay.addWidget(content_widget)
+        return frame, lbl
+
+    @staticmethod
+    def _set_toggle_checked(
+        widget: Any,
+        checked: bool,
+        emit_signal: bool = False,
+        animate: bool = True,
+    ) -> None:
+        """Establece el estado de ToggleSwitch / LabeledToggleSwitch o QCheckBox."""
+        state = bool(checked)
+        if hasattr(widget, "switch") and hasattr(widget, "setChecked"):
+            widget.setChecked(state, emit_signal=emit_signal, animate=animate)
+        elif ToggleSwitch is not None and isinstance(widget, ToggleSwitch):
+            widget.setChecked(state, emit_signal=emit_signal, animate=animate)
+        elif isinstance(widget, QCheckBox):
+            if not emit_signal:
+                widget.blockSignals(True)
+                try:
+                    widget.setChecked(state)
+                finally:
+                    widget.blockSignals(False)
+            else:
+                widget.setChecked(state)
+        else:
+            widget.setChecked(state)
+
+    @staticmethod
+    def _set_toggle_text_and_tooltip(widget: Any, text: str, tooltip: str = "") -> None:
+        """Actualiza etiqueta y tooltip en LabeledToggleSwitch, ToggleSwitch o QCheckBox."""
+        if hasattr(widget, "label"):
+            widget.label.setText(text)
+            if tooltip and hasattr(widget, "set_tooltip"):
+                widget.set_tooltip(tooltip)
+            elif tooltip:
+                widget.setToolTip(tooltip)
+        elif ToggleSwitch is not None and isinstance(widget, ToggleSwitch):
+            if tooltip and hasattr(widget, "set_tooltip"):
+                widget.set_tooltip(tooltip)
+            elif tooltip:
+                widget.setToolTip(tooltip)
+        else:
+            if hasattr(widget, "setText"):
+                widget.setText(text)
+            if tooltip:
+                widget.setToolTip(tooltip)
 
     def _excluded_procs_help_text(self) -> str:
         es_text = (
@@ -747,26 +1123,26 @@ class SettingsWindow(QWidget):
         tb_lay.setSpacing(6)
 
         self.win_title_lbl = QLabel("Mazkey")
-        self.win_title_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self.win_title_lbl.setFont(QFont("Segoe UI", 10.5, QFont.Weight.Bold))
         self.win_title_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self.min_btn = QPushButton("—")
         self.min_btn.setObjectName("win_min_btn")
-        self.min_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self.min_btn.setFont(QFont("Segoe UI", 10.5, QFont.Weight.Bold))
         self.min_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.min_btn.setFixedSize(32, 28)
         self.min_btn.clicked.connect(self.showMinimized)
 
         self.max_btn = QPushButton("□")
         self.max_btn.setObjectName("win_max_btn")
-        self.max_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self.max_btn.setFont(QFont("Segoe UI", 10.5, QFont.Weight.Bold))
         self.max_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.max_btn.setFixedSize(32, 28)
         self.max_btn.clicked.connect(self._toggle_maximize)
 
         self.close_btn = QPushButton("✕")
         self.close_btn.setObjectName("win_close_btn")
-        self.close_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self.close_btn.setFont(QFont("Segoe UI", 10.5, QFont.Weight.Bold))
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.setFixedSize(32, 28)
         self.close_btn.clicked.connect(self.close)
@@ -783,7 +1159,7 @@ class SettingsWindow(QWidget):
         body_lay.setSpacing(10)
 
         self.nav_panel = QFrame()
-        self.nav_panel.setFixedWidth(104)
+        self.nav_panel.setFixedWidth(124)
         nav_lay = QVBoxLayout(self.nav_panel)
         nav_lay.setContentsMargins(6, 8, 6, 8)
         nav_lay.setSpacing(6)
@@ -808,7 +1184,9 @@ class SettingsWindow(QWidget):
         nav_lay.addStretch(1)
 
         self.separator = QFrame()
-        self.separator.setFrameShape(QFrame.Shape.HLine)
+        self.separator.setObjectName("NavSeparator")
+        self.separator.setFrameShape(QFrame.Shape.NoFrame)
+        self.separator.setFixedHeight(3)
         nav_lay.addWidget(self.separator)
 
         self.about_btn = TabNavButton("ℹ", self._about_label_text())
@@ -820,6 +1198,7 @@ class SettingsWindow(QWidget):
         body_lay.addWidget(self.nav_panel)
 
         self.content_panel = QFrame()
+        self.content_panel.setObjectName("ContentPanel")
         right_lay = QVBoxLayout(self.content_panel)
         right_lay.setContentsMargins(14, 12, 14, 12)
         right_lay.setSpacing(10)
@@ -838,15 +1217,21 @@ class SettingsWindow(QWidget):
         self.scrub_hint_label = QLabel(
             "Arrastra en valores para ajustar (Shift = precisión fina); clic simple para escribir."
         )
-        self.scrub_hint_label.setFont(QFont("Segoe UI", 10))
+        self.scrub_hint_label.setFont(QFont("Segoe UI", 10.5))
         self.scrub_hint_label.setObjectName("scrub_hint_label")
+
+        self.footer_version_lbl = QLabel(f"v{APP_VERSION_SHORT}")
+        self.footer_version_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        self.footer_version_lbl.setObjectName("footer_version_lbl")
+
         self.reset_tab_btn = QPushButton("Revertir a valores por defecto")
-        self.reset_tab_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        self.reset_tab_btn.setFont(QFont("Segoe UI", 10.5, QFont.Weight.DemiBold))
         self.reset_tab_btn.setObjectName("reset_tab_btn")
         self.reset_tab_btn.clicked.connect(self._on_reset_current_tab)
 
         footer_bar.addWidget(self.scrub_hint_label)
         footer_bar.addStretch(1)
+        footer_bar.addWidget(self.footer_version_lbl)
         footer_bar.addWidget(self.reset_tab_btn)
         right_lay.addLayout(footer_bar)
 
@@ -886,13 +1271,24 @@ class SettingsWindow(QWidget):
             btn.setChecked(True)
         self.stack.setCurrentIndex(self.page_map[tab_key])
         self.reset_tab_btn.setVisible(tab_key != "about")
+        self._refresh_tab_buttons_theme()
+
+    def _refresh_tab_buttons_theme(self) -> None:
+        if self._active_palette is not None:
+            fg = self._active_palette.text_primary
+            muted = self._active_palette.text_secondary
+            sel_bg = self._active_palette.accent
+            sel_fg = self._active_palette.accent_text
+            hover_bg = "rgba(15, 23, 42, 22)" if not self._is_dark else "rgba(255, 255, 255, 24)"
+        else:
+            fg = "#F8FAFC" if self._is_dark else "#0F172A"
+            muted = "#CBD5E1" if self._is_dark else "#334155"
+            sel_bg = "rgba(59, 130, 246, 190)" if self._is_dark else "rgba(37, 99, 235, 195)"
+            sel_fg = "#FFFFFF"
+            hover_bg = "rgba(255, 255, 255, 22)" if self._is_dark else "rgba(15, 23, 42, 16)"
+
         for b in self.tab_buttons.values():
-            b.apply_tab_theme(
-                "#F8FAFC" if self._is_dark else "#0F172A",
-                "#CBD5E1" if self._is_dark else "#334155",
-                "rgba(59, 130, 246, 190)" if self._is_dark else "rgba(37, 99, 235, 195)",
-                "rgba(255, 255, 255, 22)" if self._is_dark else "rgba(15, 23, 42, 16)",
-            )
+            b.apply_tab_theme(fg, muted, sel_bg, hover_bg, sel_fg)
 
     def _current_tab_key(self) -> str:
         idx = self.stack.currentIndex()
@@ -901,24 +1297,34 @@ class SettingsWindow(QWidget):
                 return k
         return "general"
 
-    def _configure_opaque_combos(self, popup_bg: str, popup_fg: str, sel_bg: str) -> None:
+    def _configure_opaque_combos(self, popup_bg: str, popup_fg: str, sel_bg: str, sel_fg: str = "#FFFFFF") -> None:
         for combo in self.findChildren(QComboBox):
-            combo.setFont(QFont("Segoe UI", 10))
+            combo.setFont(QFont("Segoe UI", 10.5))
             view = combo.view()
             if isinstance(view, QAbstractItemView):
-                view.setFont(QFont("Segoe UI", 10))
+                view.setFont(QFont("Segoe UI", 10.5))
                 view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
                 view.setAutoFillBackground(True)
                 view.window().setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
                 view.setStyleSheet(
                     f"QAbstractItemView {{ background-color: {popup_bg}; color: {popup_fg}; font-size: 10.5pt; "
                     f"border: 1px solid #64748B; selection-background-color: {sel_bg}; "
-                    f"selection-color: #FFFFFF; padding: 4px; }}"
+                    f"selection-color: {sel_fg}; padding: 4px; }}"
                 )
 
     def _apply_window_theme(self) -> None:
-        mode = self.cfg_mgr.config.get("general", {}).get("settings_theme", "system")
-        self._is_dark = _detect_system_dark() if mode == "system" else (mode == "dark")
+        """Único punto de reaplicación de tema: resuelve preset + modo sin alterar Acerca de."""
+        mode = str(self.cfg_mgr.config.get("general", {}).get("settings_theme", "light")).lower()
+        self._is_dark = mode == "dark"
+
+        ui_cfg = self.cfg_mgr.config.get("ui", {})
+        preset_key = str(ui_cfg.get("window_theme_preset", "mazhuka_studio"))
+        v2_palette = (
+            resolve_theme(preset_key, "dark" if self._is_dark else "light")
+            if callable(resolve_theme)
+            else None
+        )
+        self._active_palette = v2_palette
 
         for cb in self.findChildren(ColorButton):
             cb.set_panel_theme(self._is_dark)
@@ -926,11 +1332,34 @@ class SettingsWindow(QWidget):
         if hasattr(self, "toggle_shortcut_edit"):
             self.toggle_shortcut_edit.set_panel_theme(self._is_dark)
 
-        if self._is_dark:
+        if v2_palette is not None:
+            panel_bg = v2_palette.panel_bg
+            nav_bg = v2_palette.window_bg
+            group_bg = v2_palette.group_tint
+            border_col = v2_palette.border
+            border_subtle = v2_palette.border_subtle
+            fg = v2_palette.text_primary
+            muted = v2_palette.text_secondary
+            accent = v2_palette.accent
+            accent_text = v2_palette.accent_text
+            input_bg = "#FFFFFF" if not self._is_dark else "#0E1117"
+            popup_bg = "#FFFFFF" if not self._is_dark else "#181C24"
+            popup_fg = fg
+            sel_bg = accent
+            sel_fg = accent_text
+            hover_bg = "rgba(15, 23, 42, 18)" if not self._is_dark else "rgba(255, 255, 255, 24)"
+            groove_bg = "#CBD5E1" if not self._is_dark else "#334155"
+            handle_bg = accent
+            chk_bg = input_bg
+            chk_border = "#334155" if not self._is_dark else "#94A3B8"
+            chk_hover = accent
+            chk_checked = accent
+        elif self._is_dark:
             panel_bg = "rgba(30, 41, 59, 175)"
             nav_bg = "rgba(15, 23, 42, 185)"
             group_bg = "rgba(255, 255, 255, 16)"
             border_col = "rgba(255, 255, 255, 45)"
+            border_subtle = border_col
             chk_border = "#94A3B8"
             chk_hover = "#E2E8F0"
             chk_bg = "#0F172A"
@@ -940,15 +1369,17 @@ class SettingsWindow(QWidget):
             input_bg = "#0F172A"
             hover_bg = "rgba(255, 255, 255, 22)"
             sel_bg = "rgba(59, 130, 246, 190)"
+            sel_fg = "#FFFFFF"
             popup_bg = "#1E293B"
             popup_fg = "#F8FAFC"
             groove_bg = "#334155"
             handle_bg = "#3B82F6"
         else:
-            panel_bg = "rgba(255, 255, 255, 175)"
-            nav_bg = "rgba(226, 232, 240, 185)"
-            group_bg = "rgba(255, 255, 255, 150)"
-            border_col = "rgba(15, 23, 42, 42)"
+            panel_bg = "rgba(255, 255, 255, 215)"
+            nav_bg = "rgba(226, 232, 240, 220)"
+            group_bg = "rgba(241, 245, 249, 230)"
+            border_col = "rgba(15, 23, 42, 55)"
+            border_subtle = border_col
             chk_border = "#475569"
             chk_hover = "#1E293B"
             chk_bg = "#FFFFFF"
@@ -956,8 +1387,9 @@ class SettingsWindow(QWidget):
             fg = "#0F172A"
             muted = "#334155"
             input_bg = "#FFFFFF"
-            hover_bg = "rgba(15, 23, 42, 16)"
+            hover_bg = "rgba(15, 23, 42, 18)"
             sel_bg = "rgba(37, 99, 235, 195)"
+            sel_fg = "#FFFFFF"
             popup_bg = "#FFFFFF"
             popup_fg = "#0F172A"
             groove_bg = "#CBD5E1"
@@ -972,7 +1404,7 @@ class SettingsWindow(QWidget):
             QPushButton#win_min_btn, QPushButton#win_max_btn, QPushButton#win_close_btn {{
                 color: {fg};
                 background-color: transparent;
-                border: 1px solid {border_col};
+                border: 1px solid {border_subtle};
                 border-radius: 6px;
                 font-weight: 700;
                 font-size: 10pt;
@@ -980,7 +1412,7 @@ class SettingsWindow(QWidget):
             QPushButton#win_min_btn:hover, QPushButton#win_max_btn:hover {{
                 color: {fg};
                 background-color: {hover_bg};
-                border-color: #60A5FA;
+                border-color: {border_col};
             }}
             QPushButton#win_close_btn:hover {{
                 color: #FFFFFF;
@@ -990,63 +1422,101 @@ class SettingsWindow(QWidget):
             """
         )
         self.win_title_lbl.setStyleSheet(
-            f"color: {fg}; font-size: 10pt; font-weight: 700; background: transparent;"
+            f"color: {fg}; font-size: 10.5pt; font-weight: 700; background: transparent;"
         )
-        self.separator.setStyleSheet(f"background-color: {border_col}; max-height: 1px; margin: 4px 6px;")
+        self.separator.setStyleSheet(
+            f"QFrame#NavSeparator {{ background-color: {border_subtle}; border: none; "
+            f"border-left: 0px; border-right: 0px; min-height: 3px; max-height: 3px; "
+            f"margin: 4px 8px; }}"
+        )
 
-        for btn in self.tab_buttons.values():
-            btn.apply_tab_theme(fg, muted, sel_bg, hover_bg)
+        self._refresh_tab_buttons_theme()
 
-        self.content_panel.setStyleSheet(
+        extra_qss = build_settings_qss(v2_palette) if (callable(build_settings_qss) and v2_palette is not None) else ""
+
+        up_svg, down_svg = _ensure_spin_arrow_svgs(fg)
+
+        self.setStyleSheet(
             f"""
-            QFrame {{ background-color: {panel_bg}; border-radius: 12px; border: 1px solid {border_col}; }}
-            QLabel {{ color: {fg}; font-size: 10.5pt; }}
-            QCheckBox {{ color: {fg}; font-size: 10.5pt; spacing: 8px; }}
-            QCheckBox::indicator {{
+            QFrame#ContentPanel {{ background-color: {panel_bg}; border-radius: 12px; border: 1px solid {border_col}; }}
+            QFrame#ContentPanel QLabel {{ color: {fg}; font-size: 10.5pt; background: transparent; }}
+            QFrame#ContentPanel QCheckBox {{ color: {fg}; font-size: 10.5pt; spacing: 8px; background: transparent; }}
+            QFrame#ContentPanel QCheckBox::indicator {{
                 width: 16px;
                 height: 16px;
                 border-radius: 4px;
                 border: 1.5px solid {chk_border};
                 background-color: {chk_bg};
             }}
-            QCheckBox::indicator:hover {{
-                border-color: {chk_hover};
-            }}
-            QCheckBox::indicator:checked {{
-                border-color: {chk_checked};
-                background-color: {chk_checked};
-            }}
-            QCheckBox::indicator:disabled {{
-                border-color: {border_col};
-                background-color: {chk_bg};
-                opacity: 0.6;
-            }}
-            QGroupBox {{
+            QFrame#ContentPanel QCheckBox::indicator:hover {{ border-color: {chk_hover}; }}
+            QFrame#ContentPanel QCheckBox::indicator:checked {{ border-color: {chk_checked}; background-color: {chk_checked}; }}
+            QFrame#ContentPanel QCheckBox::indicator:disabled {{ border-color: {border_subtle}; background-color: {chk_bg}; }}
+            QFrame#ContentPanel QGroupBox {{
                 color: {fg};
                 font-size: 10.5pt;
                 font-weight: 700;
                 background-color: {group_bg};
-                border: 1px solid {border_col};
+                border: 1px solid {border_subtle};
                 border-radius: 10px;
                 margin-top: 12px;
                 padding-top: 14px;
             }}
-            QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 6px; color: {fg}; }}
-            QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit {{
+            QFrame#ContentPanel QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 6px; color: {fg}; }}
+
+            QFrame#ContentPanel QFrame[subToggleCard="true"] {{
+                background-color: {group_bg};
+                border: 1px solid {border_col};
+                border-radius: 8px;
+            }}
+            QFrame#ContentPanel QFrame[subToggleHeader="true"] {{
+                background-color: {hover_bg};
+                border: none;
+                border-radius: 7px;
+            }}
+
+            QFrame#ContentPanel QComboBox,
+            QFrame#ContentPanel QSpinBox,
+            QFrame#ContentPanel QDoubleSpinBox,
+            QFrame#ContentPanel QLineEdit {{
                 color: {fg};
                 font-size: 10.5pt;
                 background-color: {input_bg};
-                border: 1px solid {border_col};
+                border: 1px solid {border_subtle};
                 border-radius: 6px;
                 padding: 5px 8px;
                 min-height: 24px;
             }}
-            QSlider::groove:horizontal {{
-                height: 6px;
-                background: {groove_bg};
-                border-radius: 3px;
+            QFrame#ContentPanel QSpinBox::up-button,
+            QFrame#ContentPanel QDoubleSpinBox::up-button,
+            QFrame#ContentPanel QSpinBox::down-button,
+            QFrame#ContentPanel QDoubleSpinBox::down-button {{
+                subcontrol-origin: border;
+                width: 18px;
+                border-left: 1px solid {border_subtle};
+                background: transparent;
             }}
-            QSlider::handle:horizontal {{
+            QFrame#ContentPanel QSpinBox::up-button:hover,
+            QFrame#ContentPanel QDoubleSpinBox::up-button:hover,
+            QFrame#ContentPanel QSpinBox::down-button:hover,
+            QFrame#ContentPanel QDoubleSpinBox::down-button:hover {{
+                background: {hover_bg};
+            }}
+            QFrame#ContentPanel QSpinBox::up-arrow,
+            QFrame#ContentPanel QDoubleSpinBox::up-arrow {{
+                image: url("{up_svg}");
+                width: 8px;
+                height: 8px;
+                border: none;
+            }}
+            QFrame#ContentPanel QSpinBox::down-arrow,
+            QFrame#ContentPanel QDoubleSpinBox::down-arrow {{
+                image: url("{down_svg}");
+                width: 8px;
+                height: 8px;
+                border: none;
+            }}
+            QFrame#ContentPanel QSlider::groove:horizontal {{ height: 6px; background: {groove_bg}; border-radius: 3px; }}
+            QFrame#ContentPanel QSlider::handle:horizontal {{
                 background: {handle_bg};
                 border: 1px solid {fg};
                 width: 16px;
@@ -1054,45 +1524,89 @@ class SettingsWindow(QWidget):
                 margin: -5px 0;
                 border-radius: 8px;
             }}
-            QPushButton {{
+            QFrame#ContentPanel QPushButton {{
                 color: {fg};
                 font-size: 10.5pt;
                 background-color: {input_bg};
-                border: 1px solid {border_col};
+                border: 1px solid {border_subtle};
                 border-radius: 7px;
                 padding: 6px 12px;
                 font-weight: 600;
             }}
-            QPushButton:hover {{ border-color: #60A5FA; background-color: {hover_bg}; }}
-            QPushButton#reset_tab_btn {{
+            QFrame#ContentPanel QPushButton:hover {{ border-color: {border_col}; background-color: {hover_bg}; }}
+            QFrame#ContentPanel QPushButton#reset_tab_btn {{
                 color: {fg};
-                font-size: 10pt;
+                font-size: 10.5pt;
                 background-color: {input_bg};
-                border: 1px solid {border_col};
+                border: 1px solid {border_subtle};
                 border-radius: 7px;
                 padding: 6px 12px;
                 font-weight: 600;
             }}
-            QPushButton#reset_tab_btn:hover {{ border-color: #60A5FA; background-color: {hover_bg}; }}
-            QLabel#scrub_hint_label {{
-                color: {muted};
-                font-size: 9.5pt;
-            }}
+            QFrame#ContentPanel QPushButton#reset_tab_btn:hover {{ border-color: {border_col}; background-color: {hover_bg}; }}
+            QFrame#ContentPanel QLabel#scrub_hint_label,
+            QFrame#ContentPanel QLabel#footer_version_lbl {{ color: {muted}; font-size: 10pt; }}
+            {extra_qss}
             """
         )
+
+        if hasattr(self, "general_accordions") and self.general_accordions is not None and v2_palette is not None:
+            self.general_accordions.apply_palette(v2_palette)
+
+        if hasattr(self, "keyboard_accordions") and self.keyboard_accordions is not None and v2_palette is not None:
+            self.keyboard_accordions.apply_palette(v2_palette)
+
+        if v2_palette is not None:
+            inverted = bool(getattr(self, "gradient_inverted_chk", None) and self.gradient_inverted_chk.isChecked())
+            dark = bool(getattr(self, "_is_dark", True))
+            for attr in ("btn_grad_h", "btn_grad_v", "btn_grad_d"):
+                btn = getattr(self, attr, None)
+                if btn is not None and hasattr(btn, "set_gradient_state"):
+                    btn.set_gradient_state(inverted, accent_hex=v2_palette.accent, dark=dark)
+
+        if hasattr(self, "sec_shortcut_filter") and self.sec_shortcut_filter is not None and v2_palette is not None:
+            self.sec_shortcut_filter.apply_palette(v2_palette)
+
+        if v2_palette is not None and ToggleSwitch is not None:
+            for sw in self.findChildren(ToggleSwitch):
+                sw.apply_palette(v2_palette)
+
+        if getattr(self, "key_style_strip", None) is not None and v2_palette is not None:
+            kb_colors = self.cfg_mgr.config.get("keyboard", {}).get("colors", {})
+            kb_border = self.cfg_mgr.config.get("keyboard", {}).get("border", {})
+            kb_text = self.cfg_mgr.config.get("keyboard", {}).get("text", {})
+            self.key_style_strip.apply_theme(
+                v2_palette,
+                colors_cfg={
+                    "normal_primary": self.norm_pri_btn.rgba() if hasattr(self, "norm_pri_btn") else kb_colors.get("normal_primary", [64, 64, 64, 240]),
+                    "normal_secondary": self.norm_sec_btn.rgba() if hasattr(self, "norm_sec_btn") else kb_colors.get("normal_secondary", [33, 33, 33, 245]),
+                    "border_color": self.border_color_btn.rgba() if hasattr(self, "border_color_btn") else kb_border.get("color", [113, 113, 122, 255]),
+                    "text_color": self.text_color_btn.rgba() if hasattr(self, "text_color_btn") else kb_text.get("color", [244, 244, 245, 255]),
+                },
+                gradient_enabled=bool(self.gradient_chk.isChecked()) if hasattr(self, "gradient_chk") else bool(kb_colors.get("gradient_enabled", True)),
+            )
+
         if hasattr(self, "excluded_procs_help_lbl"):
             self.excluded_procs_help_lbl.setStyleSheet(f"color: {muted}; font-size: 9.5pt; padding-top: 2px;")
         if hasattr(self, "cursor_transparency_val_lbl"):
             self.cursor_transparency_val_lbl.setStyleSheet(f"color: {fg}; font-size: 10pt; font-weight: 700;")
+
         if hasattr(self, "about_title_lbl"):
             self.about_title_lbl.setStyleSheet(
-                f"color: {fg}; font-size: 28pt; font-weight: 800; background: transparent; margin-top: 6px;"
+                "font-size: 28pt; font-weight: 800; "
+                "background: transparent; border: none; margin-top: 6px;"
             )
         if hasattr(self, "about_ver_lbl"):
             self.about_ver_lbl.setStyleSheet(
-                f"color: {fg}; font-size: 12pt; font-weight: 600; background: transparent;"
+                "font-size: 12pt; font-weight: 600; "
+                "background: transparent; border: none;"
             )
-        self._configure_opaque_combos(popup_bg, popup_fg, sel_bg)
+        for lbl_attr in ("about_desc_lbl", "about_dev_lbl", "about_comm_lbl"):
+            lbl = getattr(self, lbl_attr, None)
+            if lbl is not None:
+                lbl.setFrameShape(QFrame.Shape.NoFrame)
+
+        self._configure_opaque_combos(popup_bg, popup_fg, sel_bg, sel_fg)
         self.update()
 
     def _wrap_scroll(self, widget: QWidget) -> QScrollArea:
@@ -1104,59 +1618,149 @@ class SettingsWindow(QWidget):
         scroll.setWidget(widget)
         return scroll
 
+    def _populate_window_theme_combo(self) -> None:
+        if not hasattr(self, "combo_window_theme"):
+            return
+        current_key = self.combo_window_theme.currentData() or "mazhuka_studio"
+        self.combo_window_theme.blockSignals(True)
+        try:
+            self.combo_window_theme.clear()
+            keys = (
+                list(THEME_PRESETS.keys())
+                if isinstance(THEME_PRESETS, dict) and THEME_PRESETS
+                else list(WINDOW_THEME_LABELS.keys())
+            )
+            for key in keys:
+                label = WINDOW_THEME_LABELS.get(key, key)
+                self.combo_window_theme.addItem(label, key)
+            idx = self.combo_window_theme.findData(current_key)
+            self.combo_window_theme.setCurrentIndex(max(0, idx))
+        finally:
+            self.combo_window_theme.blockSignals(False)
+
     # ---------------- Pestañas ----------------
     def _build_general_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
-        self.grp_general = QGroupBox("General")
-        grid = QGridLayout(self.grp_general)
+        self.general_accordions = AccordionGroup(exclusive=True, parent=w)
+
+        sec_ui = AccordionSection("general.ui", "Interfaz y tema", expanded=True)
+        ui_grid = QGridLayout()
+        ui_grid.setContentsMargins(0, 0, 0, 0)
+        ui_grid.setSpacing(8)
 
         self.lbl_lang = QLabel("Idioma:")
+        self.lbl_lang.setProperty("optionLabel", True)
         self.lang_combo = QComboBox()
         self.lang_combo.currentIndexChanged.connect(self._on_any_change)
 
         self.lbl_theme = QLabel("Tema:")
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItem("Sistema", "system")
-        self.theme_combo.addItem("Claro", "light")
-        self.theme_combo.addItem("Oscuro", "dark")
-        self.theme_combo.currentIndexChanged.connect(self._on_any_change)
+        self.lbl_theme.setProperty("optionLabel", True)
 
-        self.shortcut_filter_chk = QCheckBox("Filtro de atajos de Teclado")
-        self.shortcut_filter_chk.toggled.connect(self._on_any_change)
+        self.dark_theme_chk = self._create_toggle_row(
+            label=self._tr("general.theme_dark", "Activar tema oscuro", "Enable dark theme"),
+            tooltip=self._tr(
+                "general.theme_toggle_tooltip",
+                "Activa el tema oscuro (desactivado = tema claro).",
+                "Enable dark theme (off = light theme).",
+            ),
+            checked=False,
+            parent=w,
+        )
+        self.dark_theme_chk.toggled.connect(lambda _checked: self._on_any_change())
 
-        self.ignore_group = QGroupBox("Ignorar Teclas")
-        ig_layout = QHBoxLayout(self.ignore_group)
-        self.ignore_checks: Dict[str, QCheckBox] = {}
-        for mod_key, mod_lbl in [("ctrl", "Ctrl"), ("shift", "Shift"), ("alt", "Alt"), ("win", "Win"), ("fn", "Fn")]:
-            cb = QCheckBox(mod_lbl)
-            cb.toggled.connect(self._on_any_change)
-            self.ignore_checks[mod_key] = cb
-            ig_layout.addWidget(cb)
+        self.lbl_window_theme = QLabel("Tema predefinido:")
+        self.lbl_window_theme.setProperty("optionLabel", True)
+        self.combo_window_theme = QComboBox()
+        self._populate_window_theme_combo()
+        self.combo_window_theme.currentIndexChanged.connect(self._on_any_change)
 
-        self.history_enabled_chk = QCheckBox("Mostrar Historial")
-        self.history_enabled_chk.toggled.connect(self._on_any_change)
+        ui_grid.addWidget(self.lbl_lang, 0, 0)
+        ui_grid.addWidget(self.lang_combo, 0, 1)
+        ui_grid.addWidget(self.lbl_theme, 1, 0)
+        ui_grid.addWidget(self.dark_theme_chk, 1, 1)
+        ui_grid.addWidget(self.lbl_window_theme, 2, 0)
+        ui_grid.addWidget(self.combo_window_theme, 2, 1)
+        sec_ui.add_layout(ui_grid)
 
+        sec_shortcut = AccordionSection("general.shortcut", "Atajo de MazKey", expanded=False)
+        sc_layout = QHBoxLayout()
+        self.lbl_toggle_shortcut = QLabel("Atajo de teclado de Mazkey:")
+        self.lbl_toggle_shortcut.setProperty("optionLabel", True)
+        self.toggle_shortcut_edit = ShortcutCaptureEdit(i18n=self.i18n)
+        self.toggle_shortcut_edit.shortcut_captured.connect(lambda _: self._on_any_change())
+        sc_layout.addWidget(self.lbl_toggle_shortcut)
+        sc_layout.addWidget(self.toggle_shortcut_edit, stretch=1)
+        sec_shortcut.add_layout(sc_layout)
+
+        sec_history = AccordionSection("general.history", "Historial en pantalla", expanded=False)
+        self.history_enabled_chk = self._create_toggle_row(
+            label=self._tr("general.show_history", "Mostrar Historial", "Show History"),
+            tooltip=self._tr(
+                "general.show_history_tooltip",
+                "Muestra u oculta el historial reciente de pulsaciones.",
+                "Show or hide recent keystroke history.",
+            ),
+            checked=bool(self.cfg_mgr.config.get("general", {}).get("history_enabled", True)),
+            parent=sec_history.header_frame,
+        )
+        self.history_enabled_chk.toggled.connect(self._on_history_toggled)
+
+        lbl = getattr(self.history_enabled_chk, "label", None)
+        if lbl is not None:
+            lbl.setVisible(False)
+
+        header_switch = getattr(self.history_enabled_chk, "switch", self.history_enabled_chk)
+        header_switch.setToolTip(self.history_enabled_chk.toolTip())
+        sec_history.set_header_widget(header_switch)
+
+        hist_grid = QGridLayout()
+        hist_grid.setContentsMargins(0, 0, 0, 0)
+        hist_grid.setSpacing(8)
+
+        self.lbl_history_orient = QLabel("Disposición:")
+        self.lbl_history_orient.setProperty("optionLabel", True)
         self.history_orient_combo = QComboBox()
         self.history_orient_combo.addItem("Vertical", "vertical")
         self.history_orient_combo.addItem("Horizontal", "horizontal")
         self.history_orient_combo.currentIndexChanged.connect(self._on_any_change)
 
         self.lbl_history_count = QLabel("Cantidad de historial (1-5):")
+        self.lbl_history_count.setProperty("optionLabel", True)
         self.history_count_spin = ScrubSpinBox()
         self.history_count_spin.setRange(1, 5)
         self.history_count_spin.valueChanged.connect(self._on_any_change)
         self.history_count_spin.value_scrubbed.connect(lambda _: self._on_any_change())
 
-        self.lbl_toggle_shortcut = QLabel("Atajo de teclado de Mazkey:")
-        self.toggle_shortcut_edit = ShortcutCaptureEdit(i18n=self.i18n)
-        self.toggle_shortcut_edit.shortcut_captured.connect(lambda _: self._on_any_change())
+        hist_grid.addWidget(self.lbl_history_orient, 0, 0)
+        hist_grid.addWidget(self.history_orient_combo, 0, 1)
+        hist_grid.addWidget(self.lbl_history_count, 1, 0)
+        hist_grid.addWidget(self.history_count_spin, 1, 1)
+        sec_history.add_layout(hist_grid)
 
-        self.pause_fullscreen_chk = QCheckBox("Pausar en ventana a pantalla completa")
+        sec_privacy = AccordionSection("general.privacy", "Captura y privacidad", expanded=False)
+
+        self.pause_fullscreen_chk = self._create_toggle_row(
+            label=self._tr("general.pause_fullscreen", "Pausar en ventana a pantalla completa", "Pause in fullscreen window"),
+            tooltip=self._tr(
+                "general.pause_fullscreen_tooltip",
+                "Desactiva temporalmente la captura cuando hay una app en pantalla completa.",
+                "Temporarily pause capture when an app is in fullscreen.",
+            ),
+            checked=bool(self.cfg_mgr.config.get("general", {}).get("pause_on_fullscreen", False)),
+            parent=w,
+        )
         self.pause_fullscreen_chk.toggled.connect(self._on_any_change)
+        sec_privacy.add_widget(self.pause_fullscreen_chk)
 
+        priv_grid = QGridLayout()
+        priv_grid.setContentsMargins(0, 0, 0, 0)
+        priv_grid.setSpacing(8)
         self.lbl_excluded_procs = QLabel("Procesos excluidos:")
+        self.lbl_excluded_procs.setProperty("optionLabel", True)
         self.excluded_procs_edit = QLineEdit()
         self.excluded_procs_edit.setPlaceholderText("Ej. KeePass.exe, 1Password.exe, Bitwarden.exe")
         self.excluded_procs_edit.editingFinished.connect(self._on_any_change)
@@ -1164,34 +1768,16 @@ class SettingsWindow(QWidget):
         self.excluded_procs_help_lbl = QLabel(self._excluded_procs_help_text())
         self.excluded_procs_help_lbl.setWordWrap(True)
 
-        r = 0
-        grid.addWidget(self.lbl_lang, r, 0)
-        grid.addWidget(self.lang_combo, r, 1)
-        r += 1
-        grid.addWidget(self.lbl_theme, r, 0)
-        grid.addWidget(self.theme_combo, r, 1)
-        r += 1
-        grid.addWidget(self.shortcut_filter_chk, r, 0, 1, 2)
-        r += 1
-        grid.addWidget(self.ignore_group, r, 0, 1, 2)
-        r += 1
-        grid.addWidget(self.history_enabled_chk, r, 0)
-        grid.addWidget(self.history_orient_combo, r, 1)
-        r += 1
-        grid.addWidget(self.lbl_history_count, r, 0)
-        grid.addWidget(self.history_count_spin, r, 1)
-        r += 1
-        grid.addWidget(self.lbl_toggle_shortcut, r, 0)
-        grid.addWidget(self.toggle_shortcut_edit, r, 1)
-        r += 1
-        grid.addWidget(self.pause_fullscreen_chk, r, 0, 1, 2)
-        r += 1
-        grid.addWidget(self.lbl_excluded_procs, r, 0)
-        grid.addWidget(self.excluded_procs_edit, r, 1)
-        r += 1
-        grid.addWidget(self.excluded_procs_help_lbl, r, 0, 1, 2)
+        priv_grid.addWidget(self.lbl_excluded_procs, 0, 0)
+        priv_grid.addWidget(self.excluded_procs_edit, 0, 1)
+        priv_grid.addWidget(self.excluded_procs_help_lbl, 1, 0, 1, 2)
+        sec_privacy.add_layout(priv_grid)
 
-        layout.addWidget(self.grp_general)
+        for sec in (sec_ui, sec_shortcut, sec_history, sec_privacy):
+            self.general_accordions.add_section(sec)
+        self.general_accordions.states_changed.connect(self._on_accordions_changed)
+
+        layout.addWidget(self.general_accordions)
         layout.addStretch(1)
         return w
 
@@ -1246,6 +1832,9 @@ class SettingsWindow(QWidget):
         self.anim_style_combo.addItem("Desvanecer (Fade)", "fade")
         self.anim_style_combo.addItem("Zoom", "zoom")
         self.anim_style_combo.addItem("Deslizar (Slide)", "slide")
+        self.anim_style_combo.addItem("Rebote (Bounce)", "bounce")
+        self.anim_style_combo.addItem("Elástico (Elastic)", "elastic")
+        self.anim_style_combo.addItem("Desenfoque (Blur)", "blur")
         self.anim_style_combo.currentIndexChanged.connect(self._on_any_change)
 
         self.anim_speed_spin = ScrubDoubleSpinBox(normal_delta_per_px=0.01, fine_delta_per_px=0.001)
@@ -1269,6 +1858,11 @@ class SettingsWindow(QWidget):
         self.lbl_anim_speed = QLabel("Velocidad de Animación (0-1):")
         self.lbl_opacity = QLabel("Opacidad global:")
 
+        self._bind_scrub_label(self.lbl_monitor, self.monitor_spin)
+        self._bind_scrub_label(self.lbl_duration, self.duration_spin)
+        self._bind_scrub_label(self.lbl_anim_speed, self.anim_speed_spin)
+        self._bind_scrub_label(self.lbl_opacity, self.opacity_spin)
+
         grid.addWidget(self.lbl_pos, 0, 0, Qt.AlignmentFlag.AlignTop)
         grid.addWidget(pos_container, 0, 1)
         grid.addWidget(self.lbl_monitor, 1, 0)
@@ -1290,31 +1884,333 @@ class SettingsWindow(QWidget):
         w = QWidget()
         layout = QVBoxLayout(w)
 
-        self.type_grp = QGroupBox("Tipo de Tecla")
-        type_grid = QGridLayout(self.type_grp)
+        filter_enabled = bool(
+            self.cfg_mgr.config.get("general", {}).get("shortcut_filter_enabled", False)
+        )
+        self.sec_shortcut_filter = AccordionSection(
+            "keyboard.shortcut_filter",
+            self._tr("general.shortcut_filter", "Filtro de atajos de Teclado", "Keyboard shortcut filter"),
+            expanded=False,
+            enabled_by_toggle=filter_enabled,
+            palette=self._active_palette,
+        )
 
-        self.key_style_combo = QComboBox()
-        self.key_style_combo.addItem("PBT", "pbt")
-        self.key_style_combo.addItem("Portátil", "laptop")
-        self.key_style_combo.addItem("Bajo Perfil", "low_profile")
-        self.key_style_combo.addItem("Simple", "simple")
-        self.key_style_combo.addItem("Master key", "master_key")
-        self.key_style_combo.currentIndexChanged.connect(self._on_key_style_changed)
+        filter_tooltip = self._tr(
+            "general.shortcut_filter_tooltip",
+            "Filtra las pulsaciones según la configuración de atajos.",
+            "Filter keystrokes according to shortcut settings.",
+        )
 
-        self.preset_combo = QComboBox()
+        if ToggleSwitch is not None:
+            self.shortcut_filter_chk = ToggleSwitch(
+                checked=filter_enabled,
+                tooltip=filter_tooltip,
+                palette=self._active_palette,
+                parent=self.sec_shortcut_filter.header_frame,
+            )
+            sf_switch = self.shortcut_filter_chk
+        else:
+            self.shortcut_filter_chk = self._create_toggle_row(
+                label="",
+                tooltip=filter_tooltip,
+                checked=filter_enabled,
+                parent=self.sec_shortcut_filter.header_frame,
+            )
+            lbl_sf = getattr(self.shortcut_filter_chk, "label", None)
+            if lbl_sf is not None:
+                lbl_sf.setVisible(False)
+            sf_switch = getattr(self.shortcut_filter_chk, "switch", self.shortcut_filter_chk)
+            sf_switch.setParent(self.sec_shortcut_filter.header_frame)
+
+        sf_switch.setToolTip(filter_tooltip)
+        self.shortcut_filter_chk.toggled.connect(self._on_shortcut_filter_toggled)
+        self.sec_shortcut_filter.set_header_widget(sf_switch)
+
+        self.ignore_group = QGroupBox("Ignorar Teclas")
+        ig_layout = QHBoxLayout(self.ignore_group)
+        self.ignore_checks: Dict[str, Any] = {}
+        for mod_key, mod_lbl in [
+            ("ctrl", "Ctrl"),
+            ("shift", "Shift"),
+            ("alt", "Alt"),
+            ("win", "Win"),
+            ("fn", "Fn"),
+        ]:
+            if ToggleSwitch is not None:
+                cb = ToggleSwitch(checked=False, palette=self._active_palette, parent=self.ignore_group)
+                row = QWidget(self.ignore_group)
+                rl = QHBoxLayout(row)
+                rl.setContentsMargins(0, 0, 0, 0)
+                rl.setSpacing(4)
+                rl.addWidget(cb)
+                lbl = QLabel(mod_lbl, row)
+                lbl.setProperty("optionLabel", True)
+                rl.addWidget(lbl)
+                cb.toggled.connect(self._on_any_change)
+                self.ignore_checks[mod_key] = cb
+                ig_layout.addWidget(row)
+            else:
+                cb = QCheckBox(mod_lbl)
+                cb.toggled.connect(self._on_any_change)
+                self.ignore_checks[mod_key] = cb
+                ig_layout.addWidget(cb)
+
+        self.sec_shortcut_filter.add_widget(self.ignore_group)
+
+        self.keyboard_accordions = AccordionGroup(exclusive=True, parent=w)
+
+        self.sec_key_type = AccordionSection(
+            "keyboard.key_type",
+            self._tr("keyboard.key_type", "Tipo de Tecla", "Key Type"),
+            expanded=True,
+            palette=self._active_palette,
+        )
+
+        shape_frame = QFrame(self.sec_key_type.body_frame)
+        shape_frame.setProperty("groupCard", True)
+        shape_lay = QVBoxLayout(shape_frame)
+        shape_lay.setContentsMargins(10, 8, 10, 8)
+        shape_lay.setSpacing(6)
+
+        self.lbl_key_shape = QLabel("Forma de tecla:")
+        self.lbl_key_shape.setProperty("optionLabel", True)
+        shape_lay.addWidget(self.lbl_key_shape)
+
+        if KeyStyleStripWidget is not None:
+            self.key_style_strip = KeyStyleStripWidget(self._active_palette, shape_frame)
+            self.key_style_strip.style_changed.connect(self._on_key_style_changed)
+            self.key_style_combo = None
+            shape_lay.addWidget(self.key_style_strip)
+        else:
+            self.key_style_strip = None
+            self.key_style_combo = QComboBox(shape_frame)
+            self.key_style_combo.addItem("PBT", "pbt")
+            self.key_style_combo.addItem("Portátil", "laptop")
+            self.key_style_combo.addItem("Bajo Perfil", "low_profile")
+            self.key_style_combo.addItem("Simple", "simple")
+            self.key_style_combo.addItem("Master key", "master_key")
+            self.key_style_combo.currentIndexChanged.connect(
+                lambda _idx: self._on_key_style_changed(self.key_style_combo.currentData() or "simple")
+            )
+            shape_lay.addWidget(self.key_style_combo)
+
+        self.sec_key_type.add_widget(shape_frame)
+
+        combo_row = QHBoxLayout()
+        combo_row.setSpacing(8)
+        self.lbl_color_preset = QLabel("Combinación de color:")
+        self.lbl_color_preset.setProperty("optionLabel", True)
+        self.preset_combo = QComboBox(self.sec_key_type.body_frame)
         for preset_name in COLOR_PRESETS.keys():
             self.preset_combo.addItem(preset_name, preset_name)
         self.preset_combo.currentIndexChanged.connect(self._on_color_preset_selected)
+        combo_row.addWidget(self.lbl_color_preset)
+        combo_row.addWidget(self.preset_combo, 1)
+        self.sec_key_type.add_layout(combo_row)
 
-        self.lbl_key_shape = QLabel("Preestablecido de forma:")
-        self.lbl_color_preset = QLabel("Combinación de color:")
-        type_grid.addWidget(self.lbl_key_shape, 0, 0)
-        type_grid.addWidget(self.key_style_combo, 0, 1)
-        type_grid.addWidget(self.lbl_color_preset, 1, 0)
-        type_grid.addWidget(self.preset_combo, 1, 1)
+        # Acordeón 3: Color, Bordes y Fondo
+        self.sec_colors_borders = AccordionSection(
+            "keyboard.colors_borders_bg",
+            self._tr("keyboard.colors_borders_bg", "Color, Bordes y Fondo", "Colors, Borders & Background"),
+            expanded=False,
+            palette=self._active_palette,
+        )
 
-        self.txt_grp = QGroupBox("Texto y Diseño")
-        txt_grid = QGridLayout(self.txt_grp)
+        # 1. Gradiente (interruptor en cabecera que despliega/contrae opciones)
+        self.gradient_chk = self._create_switch_widget(
+            checked=False,
+            tooltip=self._tr("keyboard.gradient", "Activar gradiente", "Enable gradient"),
+            parent=self.sec_colors_borders.body_frame,
+        )
+        self.gradient_chk.toggled.connect(self._on_any_change)
+
+        self.grad_content = QWidget()
+        grad_top = QHBoxLayout(self.grad_content)
+        grad_top.setContentsMargins(0, 2, 0, 0)
+        grad_top.setSpacing(8)
+
+        self.btn_grad_h = GradientDirectionButton("horizontal", self.grad_content)
+        self.btn_grad_v = GradientDirectionButton("vertical", self.grad_content)
+        self.btn_grad_d = GradientDirectionButton("diagonal", self.grad_content)
+        self.btn_grad_h.setToolTip(self._tr("keyboard.grad_h", "Horizontal", "Horizontal"))
+        self.btn_grad_v.setToolTip(self._tr("keyboard.grad_v", "Vertical", "Vertical"))
+        self.btn_grad_d.setToolTip(self._tr("keyboard.grad_d", "Diagonal", "Diagonal"))
+        for b in (self.btn_grad_h, self.btn_grad_v, self.btn_grad_d):
+            b.clicked.connect(self._on_grad_dir_clicked)
+            grad_top.addWidget(b)
+
+        self.gradient_inverted_chk = QCheckBox(self._tr("keyboard.grad_inv", "Invertido", "Inverted"), self.grad_content)
+        self.gradient_inverted_chk.stateChanged.connect(self._on_any_change)
+        grad_top.addWidget(self.gradient_inverted_chk)
+        grad_top.addStretch(1)
+
+        grad_frame, self.lbl_grad_section = self._build_toggle_subsection(
+            self._tr("keyboard.grad_section", "Gradiente", "Gradient"),
+            self.gradient_chk,
+            self.grad_content,
+            parent=self.sec_colors_borders.body_frame,
+        )
+        self.sec_colors_borders.add_widget(grad_frame)
+
+        # 2. Teclas (con sub-bloque plegable para "Resaltar teclas modificadoras")
+        keys_frame = QFrame(self.sec_colors_borders.body_frame)
+        keys_frame.setProperty("groupCard", True)
+        keys_lay = QVBoxLayout(keys_frame)
+        keys_lay.setContentsMargins(10, 8, 10, 8)
+        keys_lay.setSpacing(8)
+
+        self.lbl_keys_section = QLabel(self._tr("keyboard.keys_section", "Teclas", "Keys"))
+        self.lbl_keys_section.setProperty("optionLabel", True)
+        keys_lay.addWidget(self.lbl_keys_section)
+
+        norm_grid = QGridLayout()
+        norm_grid.setContentsMargins(0, 0, 0, 0)
+        norm_grid.setSpacing(6)
+
+        self.lbl_norm_pri = QLabel(self._tr("keyboard.norm_pri", "Normal primario:", "Normal primary:"))
+        self.norm_pri_btn = ColorButton([64, 64, 64, 240], keys_frame)
+        self.norm_pri_btn.color_changed.connect(lambda _: self._on_any_change())
+
+        self.lbl_norm_sec = QLabel(self._tr("keyboard.norm_sec", "Normal secundario:", "Normal secondary:"))
+        self.norm_sec_btn = ColorButton([33, 33, 33, 245], keys_frame)
+        self.norm_sec_btn.color_changed.connect(lambda _: self._on_any_change())
+
+        norm_grid.addWidget(self.lbl_norm_pri, 0, 0)
+        norm_grid.addWidget(self.norm_pri_btn, 0, 1)
+        norm_grid.addWidget(self.lbl_norm_sec, 0, 2)
+        norm_grid.addWidget(self.norm_sec_btn, 0, 3)
+        keys_lay.addLayout(norm_grid)
+
+        self.highlight_mods_chk = self._create_switch_widget(
+            checked=True,
+            tooltip=self._tr("keyboard.highlight_modifiers", "Resaltar teclas Modificadoras", "Highlight Modifiers"),
+            parent=keys_frame,
+        )
+        self.highlight_mods_chk.toggled.connect(self._on_any_change)
+
+        self.mods_content = QWidget()
+        mods_grid = QGridLayout(self.mods_content)
+        mods_grid.setContentsMargins(0, 2, 0, 0)
+        mods_grid.setSpacing(6)
+
+        self.lbl_mod_pri = QLabel(self._tr("keyboard.mod_pri", "Mod. primario:", "Mod. primary:"))
+        self.mod_pri_btn = ColorButton([30, 58, 138, 255], self.mods_content)
+        self.mod_pri_btn.color_changed.connect(lambda _: self._on_any_change())
+
+        self.lbl_mod_sec = QLabel(self._tr("keyboard.mod_sec", "Mod. secundario:", "Mod. secondary:"))
+        self.mod_sec_btn = ColorButton([23, 37, 84, 255], self.mods_content)
+        self.mod_sec_btn.color_changed.connect(lambda _: self._on_any_change())
+
+        mods_grid.addWidget(self.lbl_mod_pri, 0, 0)
+        mods_grid.addWidget(self.mod_pri_btn, 0, 1)
+        mods_grid.addWidget(self.lbl_mod_sec, 0, 2)
+        mods_grid.addWidget(self.mod_sec_btn, 0, 3)
+
+        mods_frame, self.lbl_highlight_mods = self._build_toggle_subsection(
+            self._tr("keyboard.highlight_modifiers", "Resaltar teclas Modificadoras", "Highlight Modifiers"),
+            self.highlight_mods_chk,
+            self.mods_content,
+            parent=keys_frame,
+        )
+        keys_lay.addWidget(mods_frame)
+        self.sec_colors_borders.add_widget(keys_frame)
+
+        # 3. Borde (interruptor en cabecera que despliega/contrae opciones)
+        self.border_enabled_chk = self._create_switch_widget(
+            checked=True,
+            tooltip=self._tr("keyboard.border_enabled", "Borde habilitado", "Border enabled"),
+            parent=self.sec_colors_borders.body_frame,
+        )
+        self.border_enabled_chk.toggled.connect(self._on_any_change)
+
+        self.border_content = QWidget()
+        border_grid = QGridLayout(self.border_content)
+        border_grid.setContentsMargins(0, 2, 0, 0)
+        border_grid.setSpacing(6)
+
+        self.lbl_border_w = QLabel(self._tr("keyboard.border_width", "Ancho:", "Width:"))
+        self.border_width_spin = ScrubDoubleSpinBox(self.border_content, normal_delta_per_px=0.05, fine_delta_per_px=0.01)
+        self.border_width_spin.setRange(0.0, 12.0)
+        self.border_width_spin.setDecimals(1)
+        self.border_width_spin.setSingleStep(0.5)
+        self.border_width_spin.valueChanged.connect(self._on_any_change)
+        self.border_width_spin.value_scrubbed.connect(lambda _: self._on_any_change())
+
+        self.lbl_border_r = QLabel(self._tr("keyboard.border_radius", "Radio:", "Radius:"))
+        self.border_radius_spin = ScrubDoubleSpinBox(self.border_content, normal_delta_per_px=0.1, fine_delta_per_px=0.02)
+        self.border_radius_spin.setRange(0.0, 48.0)
+        self.border_radius_spin.setDecimals(1)
+        self.border_radius_spin.setSingleStep(1.0)
+        self.border_radius_spin.valueChanged.connect(self._on_any_change)
+        self.border_radius_spin.value_scrubbed.connect(lambda _: self._on_any_change())
+
+        self._bind_scrub_label(self.lbl_border_w, self.border_width_spin)
+        self._bind_scrub_label(self.lbl_border_r, self.border_radius_spin)
+
+        border_grid.addWidget(self.lbl_border_w, 0, 0)
+        border_grid.addWidget(self.border_width_spin, 0, 1)
+        border_grid.addWidget(self.lbl_border_r, 0, 2)
+        border_grid.addWidget(self.border_radius_spin, 0, 3)
+
+        self.lbl_border_col = QLabel(self._tr("keyboard.border_color", "Color borde:", "Border color:"))
+        self.border_color_btn = ColorButton([68, 68, 68, 255], self.border_content)
+        self.border_color_btn.color_changed.connect(lambda _: self._on_any_change())
+
+        self.lbl_mod_border_col = QLabel(self._tr("keyboard.mod_border_color", "Borde mod.:", "Mod. border:"))
+        self.mod_border_color_btn = ColorButton([96, 165, 250, 255], self.border_content)
+        self.mod_border_color_btn.color_changed.connect(lambda _: self._on_any_change())
+
+        border_grid.addWidget(self.lbl_border_col, 1, 0)
+        border_grid.addWidget(self.border_color_btn, 1, 1)
+        border_grid.addWidget(self.lbl_mod_border_col, 1, 2)
+        border_grid.addWidget(self.mod_border_color_btn, 1, 3)
+
+        border_frame, self.lbl_border_section = self._build_toggle_subsection(
+            self._tr("keyboard.border_section", "Borde", "Border"),
+            self.border_enabled_chk,
+            self.border_content,
+            parent=self.sec_colors_borders.body_frame,
+        )
+        self.sec_colors_borders.add_widget(border_frame)
+
+        # 4. Fondo (interruptor en cabecera que despliega/contrae opciones)
+        self.bg_enabled_chk = self._create_switch_widget(
+            checked=False,
+            tooltip=self._tr("keyboard.background_enabled", "Fondo habilitado", "Background enabled"),
+            parent=self.sec_colors_borders.body_frame,
+        )
+        self.bg_enabled_chk.toggled.connect(self._on_any_change)
+
+        self.bg_content = QWidget()
+        bg_row = QHBoxLayout(self.bg_content)
+        bg_row.setContentsMargins(0, 2, 0, 0)
+        bg_row.setSpacing(8)
+        self.bg_color_btn = ColorButton([0, 0, 0, 120], self.bg_content)
+        self.bg_color_btn.color_changed.connect(lambda _: self._on_any_change())
+        bg_row.addWidget(self.bg_color_btn, 1)
+
+        bg_frame, self.lbl_bg_section = self._build_toggle_subsection(
+            self._tr("keyboard.bg_section", "Color de fondo", "Background color"),
+            self.bg_enabled_chk,
+            self.bg_content,
+            parent=self.sec_colors_borders.body_frame,
+        )
+        self.sec_colors_borders.add_widget(bg_frame)
+
+        # Acordeón 4: Texto y Diseño
+
+        self.sec_text_layout = AccordionSection(
+            "keyboard.text_layout",
+            self._tr("keyboard.text_layout", "Texto y Diseño", "Text & Layout"),
+            expanded=False,
+            palette=self._active_palette,
+        )
+
+        txt_card = QFrame(self.sec_text_layout.body_frame)
+        txt_card.setProperty("groupCard", True)
+        txt_grid = QGridLayout(txt_card)
+        txt_grid.setContentsMargins(10, 8, 10, 8)
+        txt_grid.setSpacing(8)
 
         self.font_size_spin = ScrubSpinBox()
         self.font_size_spin.setRange(12, 96)
@@ -1330,15 +2226,17 @@ class SettingsWindow(QWidget):
         self.text_color_btn = ColorButton([244, 244, 245, 255])
         self.text_color_btn.color_changed.connect(lambda _: self._on_any_change())
 
-        self.show_icons_chk = QCheckBox("Icono")
+        self.show_icons_chk = self._create_toggle_row("Icono", parent=txt_card)
         self.show_icons_chk.toggled.connect(self._on_any_change)
 
-        self.repeat_count_chk = QCheckBox("Cuenta de pulsaciones")
+        self.repeat_count_chk = self._create_toggle_row("Cuenta de pulsaciones", parent=txt_card)
         self.repeat_count_chk.toggled.connect(self._on_any_change)
 
         self.lbl_font_size = QLabel("Tamaño:")
         self.lbl_variant = QLabel("Variante:")
         self.lbl_text_color = QLabel("Color del Texto:")
+        self._bind_scrub_label(self.lbl_font_size, self.font_size_spin)
+
         txt_grid.addWidget(self.lbl_font_size, 0, 0)
         txt_grid.addWidget(self.font_size_spin, 0, 1)
         txt_grid.addWidget(self.lbl_variant, 1, 0)
@@ -1348,114 +2246,16 @@ class SettingsWindow(QWidget):
         txt_grid.addWidget(self.show_icons_chk, 3, 0)
         txt_grid.addWidget(self.repeat_count_chk, 3, 1)
 
-        self.col_grp = QGroupBox("Color, Bordes y Fondo")
-        col_grid = QGridLayout(self.col_grp)
+        self.sec_text_layout.add_widget(txt_card)
 
-        self.highlight_mods_chk = QCheckBox("Resaltar teclas Modificadoras")
-        self.highlight_mods_chk.toggled.connect(self._on_any_change)
+        self.keyboard_accordions.add_section(self.sec_key_type)
+        self.keyboard_accordions.add_section(self.sec_colors_borders)
+        self.keyboard_accordions.add_section(self.sec_text_layout)
+        self.keyboard_accordions.states_changed.connect(self._on_accordions_changed)
 
-        self.gradient_chk = QCheckBox("Gradiente")
-        self.gradient_chk.toggled.connect(self._on_any_change)
-
-        self.grad_dir_group = QButtonGroup(self)
-        self.grad_dir_group.setExclusive(True)
-        self.btn_grad_h = GradientDirectionButton("horizontal")
-        self.btn_grad_v = GradientDirectionButton("vertical")
-        self.btn_grad_d = GradientDirectionButton("diagonal")
-        for b in (self.btn_grad_h, self.btn_grad_v, self.btn_grad_d):
-            self.grad_dir_group.addButton(b)
-            b.clicked.connect(self._on_any_change)
-
-        self.gradient_inverted_chk = QCheckBox("Invertido")
-        self.gradient_inverted_chk.toggled.connect(self._on_any_change)
-
-        grad_box = QHBoxLayout()
-        grad_box.addWidget(self.btn_grad_h)
-        grad_box.addWidget(self.btn_grad_v)
-        grad_box.addWidget(self.btn_grad_d)
-        grad_box.addWidget(self.gradient_inverted_chk)
-        grad_box.addStretch(1)
-
-        self.norm_pri_btn = ColorButton([39, 39, 42, 255])
-        self.norm_sec_btn = ColorButton([24, 24, 27, 255])
-        self.mod_pri_btn = ColorButton([30, 58, 138, 255])
-        self.mod_sec_btn = ColorButton([23, 37, 84, 255])
-        for b in (self.norm_pri_btn, self.norm_sec_btn, self.mod_pri_btn, self.mod_sec_btn):
-            b.color_changed.connect(lambda _: self._on_any_change())
-
-        self.border_enabled_chk = QCheckBox("Borde habilitado")
-        self.border_enabled_chk.toggled.connect(self._on_any_change)
-
-        self.border_width_spin = ScrubDoubleSpinBox(normal_delta_per_px=0.02, fine_delta_per_px=0.005)
-        self.border_width_spin.setRange(0.0, 12.0)
-        self.border_width_spin.setDecimals(1)
-        self.border_width_spin.setSingleStep(0.5)
-        self.border_width_spin.valueChanged.connect(self._on_any_change)
-        self.border_width_spin.value_scrubbed.connect(lambda _: self._on_any_change())
-
-        self.border_radius_spin = ScrubDoubleSpinBox(normal_delta_per_px=0.1, fine_delta_per_px=0.02)
-        self.border_radius_spin.setRange(0.0, 40.0)
-        self.border_radius_spin.setDecimals(1)
-        self.border_radius_spin.setSingleStep(1.0)
-        self.border_radius_spin.valueChanged.connect(self._on_any_change)
-        self.border_radius_spin.value_scrubbed.connect(lambda _: self._on_any_change())
-
-        self.border_color_btn = ColorButton([113, 113, 122, 255])
-        self.mod_border_color_btn = ColorButton([96, 165, 250, 255])
-        self.border_color_btn.color_changed.connect(lambda _: self._on_any_change())
-        self.mod_border_color_btn.color_changed.connect(lambda _: self._on_any_change())
-
-        self.bg_enabled_chk = QCheckBox("Fondo habilitado")
-        self.bg_enabled_chk.toggled.connect(self._on_any_change)
-        self.bg_color_btn = ColorButton([9, 9, 11, 140])
-        self.bg_color_btn.color_changed.connect(lambda _: self._on_any_change())
-
-        self.lbl_grad_dir = QLabel("Dirección del gradiente:")
-        self.lbl_norm_col = QLabel("Color normal (primario / secundario):")
-        self.lbl_mod_col = QLabel("Color modificadoras (primario / secundario):")
-        self.lbl_border_w = QLabel("Ancho:")
-        self.lbl_border_r = QLabel("Radio:")
-        self.lbl_border_col = QLabel("Color borde (normal / modificadoras):")
-
-        r = 0
-        col_grid.addWidget(self.highlight_mods_chk, r, 0)
-        col_grid.addWidget(self.gradient_chk, r, 1)
-        r += 1
-        col_grid.addWidget(self.lbl_grad_dir, r, 0)
-        col_grid.addLayout(grad_box, r, 1)
-        r += 1
-        col_grid.addWidget(self.lbl_norm_col, r, 0)
-        nb = QHBoxLayout()
-        nb.addWidget(self.norm_pri_btn)
-        nb.addWidget(self.norm_sec_btn)
-        col_grid.addLayout(nb, r, 1)
-        r += 1
-        col_grid.addWidget(self.lbl_mod_col, r, 0)
-        mb = QHBoxLayout()
-        mb.addWidget(self.mod_pri_btn)
-        mb.addWidget(self.mod_sec_btn)
-        col_grid.addLayout(mb, r, 1)
-        r += 1
-        col_grid.addWidget(self.border_enabled_chk, r, 0)
-        bw = QHBoxLayout()
-        bw.addWidget(self.lbl_border_w)
-        bw.addWidget(self.border_width_spin)
-        bw.addWidget(self.lbl_border_r)
-        bw.addWidget(self.border_radius_spin)
-        col_grid.addLayout(bw, r, 1)
-        r += 1
-        col_grid.addWidget(self.lbl_border_col, r, 0)
-        bb = QHBoxLayout()
-        bb.addWidget(self.border_color_btn)
-        bb.addWidget(self.mod_border_color_btn)
-        col_grid.addLayout(bb, r, 1)
-        r += 1
-        col_grid.addWidget(self.bg_enabled_chk, r, 0)
-        col_grid.addWidget(self.bg_color_btn, r, 1)
-
-        layout.addWidget(self.type_grp)
-        layout.addWidget(self.txt_grp)
-        layout.addWidget(self.col_grp)
+        layout.addWidget(self.sec_shortcut_filter)
+        layout.addWidget(self.keyboard_accordions)
+        layout.addStretch(1)
         return w
 
     def _on_cursor_transparency_slider_changed(self, value: int) -> None:
@@ -1487,10 +2287,10 @@ class SettingsWindow(QWidget):
         self.cur_grp = QGroupBox("Resaltar Cursor")
         cur_grid = QGridLayout(self.cur_grp)
 
-        self.show_clicks_chk = QCheckBox("Mostrar los clics")
+        self.show_clicks_chk = self._create_toggle_row("Mostrar los clics", parent=self.cur_grp)
         self.show_clicks_chk.toggled.connect(self._on_any_change)
 
-        self.always_visible_chk = QCheckBox("Siempre resaltado")
+        self.always_visible_chk = self._create_toggle_row("Siempre resaltado", parent=self.cur_grp)
         self.always_visible_chk.toggled.connect(self._on_any_change)
 
         self.cursor_radius_spin = ScrubSpinBox()
@@ -1524,6 +2324,7 @@ class SettingsWindow(QWidget):
         self.lbl_cur_size = QLabel("Tamaño (radio):")
         self.lbl_cur_color = QLabel("Color del aro:")
         self.lbl_cur_transparency = QLabel("Transparencia en reposo (0-1):")
+        self._bind_scrub_label(self.lbl_cur_size, self.cursor_radius_spin)
 
         cur_grid.addWidget(self.show_clicks_chk, 0, 0)
         cur_grid.addWidget(self.always_visible_chk, 0, 1)
@@ -1537,13 +2338,13 @@ class SettingsWindow(QWidget):
         self.ind_grp = QGroupBox("Indicador de Botones, Rueda y Arrastre")
         ind_grid = QGridLayout(self.ind_grp)
 
-        self.show_indicator_chk = QCheckBox("Mostrar Indicador")
+        self.show_indicator_chk = self._create_toggle_row("Mostrar Indicador", parent=self.ind_grp)
         self.show_indicator_chk.toggled.connect(self._on_any_change)
 
-        self.keep_indicator_chk = QCheckBox("Mantener Indicador")
+        self.keep_indicator_chk = self._create_toggle_row("Mantener Indicador", parent=self.ind_grp)
         self.keep_indicator_chk.toggled.connect(self._on_any_change)
 
-        self.show_drag_chk = QCheckBox("Arrastrar")
+        self.show_drag_chk = self._create_toggle_row("Arrastrar", parent=self.ind_grp)
         self.show_drag_chk.toggled.connect(self._on_any_change)
 
         self.left_click_color_btn = ColorButton([239, 68, 68, 245])
@@ -1587,6 +2388,7 @@ class SettingsWindow(QWidget):
 
     def _build_about_tab(self) -> QWidget:
         w = QWidget()
+        w.setObjectName("AboutTab")
         layout = QVBoxLayout(w)
         layout.setSpacing(14)
 
@@ -1600,14 +2402,10 @@ class SettingsWindow(QWidget):
         self.about_title_lbl = QLabel("MazKey")
         self.about_title_lbl.setFont(QFont("Segoe UI", 28, QFont.Weight.ExtraBold))
         self.about_title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.about_title_lbl.setStyleSheet(
-            "font-size: 28pt; font-weight: 800; background: transparent; margin-top: 6px;"
-        )
 
         self.about_ver_lbl = QLabel(f"Versión {APP_VERSION}")
         self.about_ver_lbl.setFont(QFont("Segoe UI", 12, QFont.Weight.DemiBold))
         self.about_ver_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.about_ver_lbl.setStyleSheet("font-size: 12pt; font-weight: 600; background: transparent;")
 
         self.about_desc_lbl = QLabel("Visualizador de pulsaciones de teclado y acciones de ratón.")
         self.about_desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1621,6 +2419,7 @@ class SettingsWindow(QWidget):
         layout.addWidget(hero_box)
 
         self.about_dev_grp = QGroupBox("Sobre el Desarrollador")
+        self.about_dev_grp.setObjectName("AboutGroup")
         dev_lay = QVBoxLayout(self.about_dev_grp)
         self.about_dev_lbl = QLabel(
             "Creado con enfoque en fluidez visual, bajo consumo y personalización en tiempo real."
@@ -1629,14 +2428,13 @@ class SettingsWindow(QWidget):
         dev_lay.addWidget(self.about_dev_lbl)
 
         self.about_comm_grp = QGroupBox("Comunidad MazKey")
+        self.about_comm_grp.setObjectName("AboutGroup")
         comm_lay = QVBoxLayout(self.about_comm_grp)
         self.about_comm_lbl = QLabel("Accede al universo MazKey:")
         self.about_comm_lbl.setWordWrap(True)
 
         comm_btns_lay = QHBoxLayout()
         comm_btns_lay.setSpacing(8)
-
-        from PySide6.QtWidgets import QSizePolicy
 
         self.discord_btn = QPushButton("Discord")
         self.github_btn = QPushButton("GitHub")
@@ -1647,12 +2445,8 @@ class SettingsWindow(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.discord_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(DISCORD_INVITE_URL)))
-        self.github_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://mazhuka3d.github.io/mazkey/"))
-        )
-        self.youtube_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://www.youtube.com/@Mazkey-oficial"))
-        )
+        self.github_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_WEB_URL)))
+        self.youtube_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(YOUTUBE_CHANNEL_URL)))
 
         comm_btns_lay.addWidget(self.discord_btn, 1)
         comm_btns_lay.addWidget(self.github_btn, 1)
@@ -1666,7 +2460,6 @@ class SettingsWindow(QWidget):
         layout.addStretch(1)
         return w
 
-    # ---------------- Traducción, carga y guardado ----------------
     def _populate_languages(self, current_lang: str) -> None:
         prev_sync = self._syncing_ui
         self._syncing_ui = True
@@ -1731,23 +2524,41 @@ class SettingsWindow(QWidget):
             )
         )
 
-        # General
-        self.grp_general.setTitle(self._tr("tabs.general", "General", "General"))
         self.lbl_lang.setText(self._tr("general.language", "Idioma:", "Language:"))
-        self.lbl_theme.setText(self._tr("general.theme", "Tema:", "Theme:"))
-        self._refresh_combo_texts(
-            self.theme_combo,
-            [
-                ("general.theme_system", "Sistema", "System"),
-                ("general.theme_light", "Claro", "Light"),
-                ("general.theme_dark", "Oscuro", "Dark"),
-            ],
+        self.lbl_theme.setText(self._tr("general.theme", "Activar modo Oscuro", "Enable Dark Mode"))
+        if hasattr(self, "lbl_window_theme"):
+            self.lbl_window_theme.setText(
+                self._tr("general.window_theme_preset", "Tema predefinido:", "Window theme preset:")
+            )
+        self._set_toggle_text_and_tooltip(
+            self.dark_theme_chk,
+            self._tr("general.theme_dark", "Activar tema oscuro", "Enable dark theme"),
+            self._tr(
+                "general.theme_toggle_tooltip",
+                "Activa el tema oscuro (desactivado = tema claro).",
+                "Enable dark theme (off = light theme).",
+            ),
         )
-        self.shortcut_filter_chk.setText(
-            self._tr("general.shortcut_filter", "Filtro de atajos de Teclado", "Keyboard shortcut filter")
+        self._set_toggle_text_and_tooltip(
+            self.shortcut_filter_chk,
+            self._tr("general.shortcut_filter", "Filtro de atajos de Teclado", "Keyboard shortcut filter"),
+            self._tr(
+                "general.shortcut_filter_tooltip",
+                "Filtra las pulsaciones según la configuración de atajos.",
+                "Filter keystrokes according to shortcut settings.",
+            ),
         )
         self.ignore_group.setTitle(self._tr("general.ignore_keys", "Ignorar Teclas", "Ignore Keys"))
-        self.history_enabled_chk.setText(self._tr("general.show_history", "Mostrar Historial", "Show History"))
+        self._set_toggle_text_and_tooltip(
+            self.history_enabled_chk,
+            self._tr("general.show_history", "Mostrar Historial", "Show History"),
+            self._tr(
+                "general.show_history_tooltip",
+                "Muestra u oculta el historial reciente de pulsaciones.",
+                "Show or hide recent keystroke history.",
+            ),
+        )
+        self.lbl_history_orient.setText(self._tr("general.history_orientation", "Disposición:", "Orientation:"))
         self._refresh_combo_texts(
             self.history_orient_combo,
             [
@@ -1762,8 +2573,14 @@ class SettingsWindow(QWidget):
             self._tr("general.toggle_shortcut", "Atajo de teclado de Mazkey:", "Mazkey toggle shortcut:")
         )
         self.toggle_shortcut_edit.refresh_texts()
-        self.pause_fullscreen_chk.setText(
-            self._tr("general.pause_fullscreen", "Pausar en ventana a pantalla completa", "Pause in fullscreen window")
+        self._set_toggle_text_and_tooltip(
+            self.pause_fullscreen_chk,
+            self._tr("general.pause_fullscreen", "Pausar en ventana a pantalla completa", "Pause in fullscreen window"),
+            self._tr(
+                "general.pause_fullscreen_tooltip",
+                "Desactiva temporalmente la captura cuando hay una app en pantalla completa.",
+                "Temporarily pause capture when an app is in fullscreen.",
+            ),
         )
         self.lbl_excluded_procs.setText(
             self._tr("general.excluded_processes", "Procesos excluidos:", "Excluded processes:")
@@ -1777,7 +2594,21 @@ class SettingsWindow(QWidget):
         )
         self.excluded_procs_help_lbl.setText(self._excluded_procs_help_text())
 
-        # Apariencia
+        if hasattr(self, "general_accordions"):
+            titles = {
+                "general.ui": self._tr("general.accordion_ui", "Interfaz y tema", "Interface & theme"),
+                "general.shortcut": self._tr("general.accordion_shortcut", "Atajo de MazKey", "MazKey shortcut"),
+                "general.history": self._tr("general.accordion_history", "Historial en pantalla", "On-screen history"),
+                "general.privacy": self._tr("general.accordion_privacy", "Captura y privacidad", "Capture & privacy"),
+            }
+            for sec_id, text in titles.items():
+                sec = self.general_accordions.get_section(sec_id)
+                if sec is not None:
+                    if hasattr(sec, "set_title"):
+                        sec.set_title(text)
+                    else:
+                        sec.header_btn.setText(f"{'▾' if sec.is_expanded() else '▸'}  {text}")
+
         self.grp_appearance.setTitle(self._tr("tabs.appearance", "Apariencia", "Appearance"))
         self.lbl_pos.setText(self._tr("appearance.position", "Posición:", "Position:"))
         self.pick_pos_btn.setText(
@@ -1792,6 +2623,9 @@ class SettingsWindow(QWidget):
                 ("appearance.anim_fade", "Desvanecer (Fade)", "Fade"),
                 ("appearance.anim_zoom", "Zoom", "Zoom"),
                 ("appearance.anim_slide", "Deslizar (Slide)", "Slide"),
+                ("appearance.anim_bounce", "Rebote (Bounce)", "Bounce"),
+                ("appearance.anim_elastic", "Elástico (Elastic)", "Elastic"),
+                ("appearance.anim_blur", "Desenfoque (Blur)", "Blur"),
             ],
         )
         self.lbl_anim_speed.setText(
@@ -1799,21 +2633,39 @@ class SettingsWindow(QWidget):
         )
         self.lbl_opacity.setText(self._tr("appearance.opacity", "Opacidad global:", "Global opacity:"))
 
-        # Teclado
-        self.type_grp.setTitle(self._tr("keyboard.key_type", "Tipo de Tecla", "Key Type"))
-        self.lbl_key_shape.setText(self._tr("keyboard.shape_preset", "Preestablecido de forma:", "Shape preset:"))
-        self._refresh_combo_texts(
-            self.key_style_combo,
-            [
-                ("keyboard.shape_pbt", "PBT", "PBT"),
-                ("keyboard.shape_laptop", "Portátil", "Laptop"),
-                ("keyboard.shape_low_profile", "Bajo Perfil", "Low Profile"),
-                ("keyboard.shape_simple", "Simple", "Simple"),
-                ("keyboard.shape_master_key", "Master key", "Master key"),
-            ],
-        )
+        if hasattr(self, "sec_key_type") and self.sec_key_type is not None:
+            self.sec_key_type.set_title(self._tr("keyboard.key_type", "Tipo de Tecla", "Key Type"))
+        self.lbl_key_shape.setText(self._tr("keyboard.shape_short", "Forma de tecla:", "Key shape:"))
+
+        if self.key_style_strip is not None:
+            self.key_style_strip.set_labels(
+                {
+                    "pbt": self._tr("keyboard.shape_pbt", "PBT", "PBT"),
+                    "laptop": self._tr("keyboard.shape_laptop", "Portátil", "Laptop"),
+                    "low_profile": self._tr("keyboard.shape_low_profile", "Bajo Perfil", "Low Profile"),
+                    "simple": self._tr("keyboard.shape_simple", "Simple", "Simple"),
+                    "master_key": self._tr("keyboard.shape_master_key", "Master key", "Master key"),
+                }
+            )
+        elif self.key_style_combo is not None:
+            self._refresh_combo_texts(
+                self.key_style_combo,
+                [
+                    ("keyboard.shape_pbt", "PBT", "PBT"),
+                    ("keyboard.shape_laptop", "Portátil", "Laptop"),
+                    ("keyboard.shape_low_profile", "Bajo Perfil", "Low Profile"),
+                    ("keyboard.shape_simple", "Simple", "Simple"),
+                    ("keyboard.shape_master_key", "Master key", "Master key"),
+                ],
+            )
+
         self.lbl_color_preset.setText(self._tr("keyboard.color_preset", "Combinación de color:", "Color preset:"))
-        self.txt_grp.setTitle(self._tr("keyboard.text_layout", "Texto y Diseño", "Text & Layout"))
+
+        if getattr(self, "sec_text_layout", None) is not None:
+          self.sec_text_layout.set_title(
+              self._tr("keyboard.text_layout", "Texto y Diseño", "Text & Layout")
+          )
+
         self.lbl_font_size.setText(self._tr("keyboard.font_size", "Tamaño:", "Size:"))
         self.lbl_variant.setText(self._tr("keyboard.variant", "Variante:", "Variant:"))
         self._refresh_combo_texts(
@@ -1825,41 +2677,89 @@ class SettingsWindow(QWidget):
             ],
         )
         self.lbl_text_color.setText(self._tr("keyboard.text_color", "Color del Texto:", "Text Color:"))
-        self.show_icons_chk.setText(self._tr("keyboard.show_icons", "Icono", "Icon"))
-        self.repeat_count_chk.setText(self._tr("keyboard.repeat_count", "Cuenta de pulsaciones", "Repeat count"))
-        self.col_grp.setTitle(self._tr("keyboard.colors_borders_bg", "Color, Bordes y Fondo", "Colors, Borders & Background"))
-        self.highlight_mods_chk.setText(
-            self._tr("keyboard.highlight_modifiers", "Resaltar teclas Modificadoras", "Highlight Modifiers")
+        self._set_toggle_text_and_tooltip(
+            self.show_icons_chk,
+            self._tr("keyboard.show_icons", "Icono", "Icon"),
         )
-        self.gradient_chk.setText(self._tr("keyboard.gradient", "Gradiente", "Gradient"))
-        self.gradient_inverted_chk.setText(self._tr("keyboard.gradient_inverted", "Invertido", "Inverted"))
-        self.lbl_grad_dir.setText(self._tr("keyboard.gradient_direction", "Dirección del gradiente:", "Gradient direction:"))
-        self.lbl_norm_col.setText(
-            self._tr("keyboard.normal_colors", "Color normal (primario / secundario):", "Normal color (primary / secondary):")
+        self._set_toggle_text_and_tooltip(
+            self.repeat_count_chk,
+            self._tr("keyboard.repeat_count", "Cuenta de pulsaciones", "Repeat count"),
         )
-        self.lbl_mod_col.setText(
-            self._tr(
-                "keyboard.modifier_colors",
-                "Color modificadoras (primario / secundario):",
-                "Modifiers color (primary / secondary):",
+
+        if hasattr(self, "sec_colors_borders") and self.sec_colors_borders is not None:
+            self.sec_colors_borders.set_title(
+                self._tr("keyboard.colors_borders_bg", "Color, Bordes y Fondo", "Colors, Borders & Background")
             )
+
+        if getattr(self, "lbl_grad_section", None) is not None:
+            self.lbl_grad_section.setText(self._tr("keyboard.grad_section", "Gradiente", "Gradient"))
+        if getattr(self, "lbl_keys_section", None) is not None:
+            self.lbl_keys_section.setText(self._tr("keyboard.keys_section", "Teclas", "Keys"))
+        if getattr(self, "lbl_highlight_mods", None) is not None:
+            self.lbl_highlight_mods.setText(
+                self._tr("keyboard.highlight_modifiers", "Resaltar teclas Modificadoras", "Highlight Modifiers")
+            )
+        if getattr(self, "lbl_border_section", None) is not None:
+            self.lbl_border_section.setText(self._tr("keyboard.border_section", "Borde", "Border"))
+        if getattr(self, "lbl_bg_section", None) is not None:
+            self.lbl_bg_section.setText(self._tr("keyboard.bg_section", "Color de fondo", "Background color"))
+
+        self._set_toggle_text_and_tooltip(
+            self.highlight_mods_chk,
+            "",
+            self._tr("keyboard.highlight_modifiers", "Resaltar teclas Modificadoras", "Highlight Modifiers"),
         )
-        self.border_enabled_chk.setText(self._tr("keyboard.border_enabled", "Borde habilitado", "Border enabled"))
+        self._set_toggle_text_and_tooltip(
+            self.gradient_chk,
+            "",
+            self._tr("keyboard.gradient", "Gradiente", "Gradient"),
+        )
+        self._set_toggle_text_and_tooltip(
+            self.gradient_inverted_chk,
+            self._tr("keyboard.gradient_inverted", "Invertido", "Inverted"),
+        )
+        if hasattr(self, "btn_grad_h"):
+            self.btn_grad_h.setToolTip(self._tr("keyboard.grad_h", "Horizontal", "Horizontal"))
+        if hasattr(self, "btn_grad_v"):
+            self.btn_grad_v.setToolTip(self._tr("keyboard.grad_v", "Vertical", "Vertical"))
+        if hasattr(self, "btn_grad_d"):
+            self.btn_grad_d.setToolTip(self._tr("keyboard.grad_d", "Diagonal", "Diagonal"))
+
+        if getattr(self, "lbl_norm_pri", None) is not None:
+            self.lbl_norm_pri.setText(self._tr("keyboard.norm_pri", "Normal primario:", "Normal primary:"))
+        if getattr(self, "lbl_norm_sec", None) is not None:
+            self.lbl_norm_sec.setText(self._tr("keyboard.norm_sec", "Normal secundario:", "Normal secondary:"))
+        if getattr(self, "lbl_mod_pri", None) is not None:
+            self.lbl_mod_pri.setText(self._tr("keyboard.mod_pri", "Mod. primario:", "Mod. primary:"))
+        if getattr(self, "lbl_mod_sec", None) is not None:
+            self.lbl_mod_sec.setText(self._tr("keyboard.mod_sec", "Mod. secundario:", "Mod. secondary:"))
+        if getattr(self, "lbl_border_col", None) is not None:
+            self.lbl_border_col.setText(self._tr("keyboard.border_color", "Color borde:", "Border color:"))
+        if getattr(self, "lbl_mod_border_col", None) is not None:
+            self.lbl_mod_border_col.setText(self._tr("keyboard.mod_border_color", "Borde mod.:", "Mod. border:"))
+
+        self._set_toggle_text_and_tooltip(
+            self.border_enabled_chk,
+            "",
+            self._tr("keyboard.border_enabled", "Borde habilitado", "Border enabled"),
+        )
         self.lbl_border_w.setText(self._tr("keyboard.border_width", "Ancho:", "Width:"))
         self.lbl_border_r.setText(self._tr("keyboard.border_radius", "Radio:", "Radius:"))
-        self.lbl_border_col.setText(
-            self._tr(
-                "keyboard.border_colors",
-                "Color borde (normal / modificadoras):",
-                "Border color (normal / modifiers):",
-            )
+        self._set_toggle_text_and_tooltip(
+            self.bg_enabled_chk,
+            "",
+            self._tr("keyboard.background_enabled", "Fondo habilitado", "Background enabled"),
         )
-        self.bg_enabled_chk.setText(self._tr("keyboard.background_enabled", "Fondo habilitado", "Background enabled"))
 
-        # Ratón
         self.cur_grp.setTitle(self._tr("mouse.cursor_highlight", "Resaltar Cursor", "Cursor Highlight"))
-        self.show_clicks_chk.setText(self._tr("mouse.show_clicks", "Mostrar los clics", "Show clicks"))
-        self.always_visible_chk.setText(self._tr("mouse.always_visible", "Siempre resaltado", "Always visible"))
+        self._set_toggle_text_and_tooltip(
+            self.show_clicks_chk,
+            self._tr("mouse.show_clicks", "Mostrar los clics", "Show clicks"),
+        )
+        self._set_toggle_text_and_tooltip(
+            self.always_visible_chk,
+            self._tr("mouse.always_visible", "Siempre resaltado", "Always visible"),
+        )
         self.lbl_cur_size.setText(self._tr("mouse.cursor_radius", "Tamaño (radio):", "Size (radius):"))
         self.lbl_cur_color.setText(self._tr("mouse.cursor_color", "Color del aro:", "Ring color:"))
         self.lbl_cur_transparency.setText(
@@ -1868,19 +2768,25 @@ class SettingsWindow(QWidget):
         self.ind_grp.setTitle(
             self._tr("mouse.button_indicator", "Indicador de Botones, Rueda y Arrastre", "Buttons, Wheel & Drag Indicator")
         )
-        self.show_indicator_chk.setText(self._tr("mouse.show_indicator", "Mostrar Indicador", "Show Indicator"))
-        self.keep_indicator_chk.setText(self._tr("mouse.keep_indicator", "Mantener Indicador", "Keep Indicator"))
-        self.show_drag_chk.setText(self._tr("mouse.show_drag", "Arrastrar", "Drag"))
+        self._set_toggle_text_and_tooltip(
+            self.show_indicator_chk,
+            self._tr("mouse.show_indicator", "Mostrar Indicador", "Show Indicator"),
+        )
+        self._set_toggle_text_and_tooltip(
+            self.keep_indicator_chk,
+            self._tr("mouse.keep_indicator", "Mantener Indicador", "Keep Indicator"),
+        )
+        self._set_toggle_text_and_tooltip(
+            self.show_drag_chk,
+            self._tr("mouse.show_drag", "Arrastrar", "Drag"),
+        )
         self.lbl_left_col.setText(self._tr("mouse.left_click_color", "Botón izquierdo:", "Left button:"))
         self.lbl_mid_col.setText(self._tr("mouse.middle_click_color", "Botón central:", "Middle button:"))
         self.lbl_right_col.setText(self._tr("mouse.right_click_color", "Botón derecho:", "Right button:"))
         self.lbl_wheel_col.setText(self._tr("mouse.wheel_color", "Color de rueda:", "Wheel color:"))
         self.lbl_drag_col.setText(self._tr("mouse.drag_color", "Color al arrastrar:", "Drag color:"))
 
-        # Acerca de
-        self.about_ver_lbl.setText(
-            f"{self._tr('about.version', 'Versión', 'Version')} {APP_VERSION}"
-        )
+        self.about_ver_lbl.setText(f"{self._tr('about.version', 'Versión', 'Version')} {APP_VERSION}")
         self.about_desc_lbl.setText(
             self._tr(
                 "about.description",
@@ -1888,9 +2794,7 @@ class SettingsWindow(QWidget):
                 "Keystroke and mouse action visualizer.",
             )
         )
-        self.about_dev_grp.setTitle(
-            self._tr("about.from_dev", "Sobre el Desarrollador", "About the Developer")
-        )
+        self.about_dev_grp.setTitle(self._tr("about.from_dev", "Sobre el Desarrollador", "About the Developer"))
         self.about_dev_lbl.setText(
             self._tr(
                 "about.dev_note",
@@ -1910,112 +2814,167 @@ class SettingsWindow(QWidget):
             self._tr("about.discord_prompt", "Accede al universo MazKey:", "Access the MazKey universe:")
         )
         self.discord_btn.setText(self._tr("about.open_discord", "Discord", "Discord"))
-        if hasattr(self, "github_btn"):
-            self.github_btn.setText(self._tr("about.open_github", "GitHub", "GitHub"))
-        if hasattr(self, "youtube_btn"):
-            self.youtube_btn.setText(self._tr("about.open_youtube", "YouTube", "YouTube"))
+        self.github_btn.setText(self._tr("about.open_github", "GitHub", "GitHub"))
+        self.youtube_btn.setText(self._tr("about.open_youtube", "YouTube", "YouTube"))
 
     def load_from_config(self) -> None:
         self._syncing_ui = True
-        cfg = self.cfg_mgr.config
-        gen = cfg["general"]
-        app_cfg = cfg["appearance"]
-        kb = cfg["keyboard"]
-        ms = cfg["mouse"]
+        try:
+            cfg = self.cfg_mgr.config
+            gen = cfg["general"]
+            app_cfg = cfg["appearance"]
+            kb = cfg["keyboard"]
+            ms = cfg["mouse"]
 
-        self._populate_languages(gen.get("language", "system"))
-        t_idx = self.theme_combo.findData(gen.get("settings_theme", "system"))
-        self.theme_combo.setCurrentIndex(max(0, t_idx))
+            self._populate_languages(gen.get("language", "system"))
+            mode = str(gen.get("settings_theme", "light")).lower()
+            self._set_toggle_checked(
+                self.dark_theme_chk,
+                mode == "dark",
+                emit_signal=False,
+                animate=False,
+            )
 
-        self.shortcut_filter_chk.setChecked(bool(gen.get("shortcut_filter_enabled", False)))
-        ig = gen.get("ignore_keys", {})
-        for k, cb in self.ignore_checks.items():
-            cb.setChecked(bool(ig.get(k, False)))
+            ui_cfg = cfg.get("ui", {})
+            preset_key = str(ui_cfg.get("window_theme_preset", "mazhuka_studio"))
+            w_idx = self.combo_window_theme.findData(preset_key)
+            if w_idx < 0:
+                w_idx = self.combo_window_theme.findText(preset_key)
+            self.combo_window_theme.setCurrentIndex(max(0, w_idx))
 
-        self.history_enabled_chk.setChecked(bool(gen.get("history_enabled", True)))
-        o_idx = self.history_orient_combo.findData(gen.get("history_orientation", "vertical"))
-        self.history_orient_combo.setCurrentIndex(max(0, o_idx))
-        self.history_count_spin.setValue(int(gen.get("history_count", 4)))
-        self.toggle_shortcut_edit.setText(str(gen.get("toggle_shortcut", "Shift+F12")))
-        self.pause_fullscreen_chk.setChecked(bool(gen.get("pause_on_fullscreen", False)))
-        self.excluded_procs_edit.setText(", ".join(gen.get("excluded_processes", [])))
+            self._set_toggle_checked(
+                self.shortcut_filter_chk,
+                bool(gen.get("shortcut_filter_enabled", False)),
+                emit_signal=False,
+                animate=False,
+            )
+            ig = gen.get("ignore_keys", {})
+            for k, cb in self.ignore_checks.items():
+                self._set_toggle_checked(cb, bool(ig.get(k, False)), emit_signal=False, animate=False)
 
-        self.pos_x_spin.setValue(int(app_cfg.get("x", 30)))
-        self.pos_y_spin.setValue(int(app_cfg.get("y", 900)))
-        self.monitor_spin.setValue(int(app_cfg.get("monitor_index", 0)))
-        self.duration_spin.setValue(float(app_cfg.get("duration_sec", 2.0)))
-        a_idx = self.anim_style_combo.findData(app_cfg.get("animation_style", "fade"))
-        self.anim_style_combo.setCurrentIndex(max(0, a_idx))
-        self.anim_speed_spin.setValue(float(app_cfg.get("animation_speed", 0.25)))
-        self.opacity_spin.setValue(float(app_cfg.get("global_opacity", 1.0)))
+            self._set_toggle_checked(
+                self.history_enabled_chk,
+                bool(gen.get("history_enabled", True)),
+                emit_signal=False,
+                animate=False,
+            )
 
-        s_idx = self.key_style_combo.findData(kb.get("key_style", "simple"))
-        self.key_style_combo.setCurrentIndex(max(0, s_idx))
-        p_idx = self.preset_combo.findData(kb.get("color_preset", "Cyber"))
-        self.preset_combo.setCurrentIndex(max(0, p_idx))
+            filter_enabled = bool(gen.get("shortcut_filter_enabled", False))
+            if hasattr(self, "sec_shortcut_filter") and self.sec_shortcut_filter is not None:
+                self.sec_shortcut_filter.set_condition_enabled(
+                    filter_enabled, collapse_when_disabled=False
+                )
 
-        t_cfg = kb.get("text", {})
-        self.font_size_spin.setValue(int(t_cfg.get("font_size", 32)))
-        v_idx = self.variant_combo.findData(t_cfg.get("variant", "contracted"))
-        self.variant_combo.setCurrentIndex(max(0, v_idx))
-        self.text_color_btn.set_rgba(t_cfg.get("color", [244, 244, 245, 255]))
+            o_idx = self.history_orient_combo.findData(gen.get("history_orientation", "vertical"))
+            self.history_orient_combo.setCurrentIndex(max(0, o_idx))
+            self.history_count_spin.setValue(int(gen.get("history_count", 4)))
+            self.toggle_shortcut_edit.setText(str(gen.get("toggle_shortcut", "Shift+F12")))
+            self._set_toggle_checked(
+                self.pause_fullscreen_chk,
+                bool(gen.get("pause_on_fullscreen", False)),
+                emit_signal=False,
+                animate=False,
+            )
+            self.excluded_procs_edit.setText(", ".join(gen.get("excluded_processes", [])))
 
-        l_cfg = kb.get("layout", {})
-        self.show_icons_chk.setChecked(bool(l_cfg.get("show_icons", True)))
-        self.repeat_count_chk.setChecked(bool(l_cfg.get("repeat_count", True)))
+            self._sync_history_accordion_state(self.history_enabled_chk.isChecked())
 
-        c_cfg = kb.get("colors", {})
-        self.highlight_mods_chk.setChecked(bool(c_cfg.get("highlight_modifiers", True)))
-        self.gradient_chk.setChecked(bool(c_cfg.get("gradient_enabled", False)))
+            self.pos_x_spin.setValue(int(app_cfg.get("x", 30)))
+            self.pos_y_spin.setValue(int(app_cfg.get("y", 900)))
+            self.monitor_spin.setValue(int(app_cfg.get("monitor_index", 0)))
+            self.duration_spin.setValue(float(app_cfg.get("duration_sec", 2.0)))
+            a_idx = self.anim_style_combo.findData(app_cfg.get("animation_style", "fade"))
+            self.anim_style_combo.setCurrentIndex(max(0, a_idx))
+            self.anim_speed_spin.setValue(float(app_cfg.get("animation_speed", 0.25)))
+            self.opacity_spin.setValue(float(app_cfg.get("global_opacity", 1.0)))
 
-        g_dir = kb.get("gradient_direction", "vertical")
-        self.btn_grad_h.setChecked(g_dir == "horizontal")
-        self.btn_grad_v.setChecked(g_dir == "vertical")
-        self.btn_grad_d.setChecked(g_dir == "diagonal")
-        self.gradient_inverted_chk.setChecked(bool(kb.get("gradient_inverted", False)))
+            key_style = str(kb.get("key_style", "simple"))
+            if self.key_style_strip is not None:
+                self.key_style_strip.set_current_key(key_style, emit_signal=False)
+            elif self.key_style_combo is not None:
+                s_idx = self.key_style_combo.findData(key_style)
+                self.key_style_combo.setCurrentIndex(max(0, s_idx))
 
-        self.norm_pri_btn.set_rgba(c_cfg.get("normal_primary", [39, 39, 42, 255]))
-        self.norm_sec_btn.set_rgba(c_cfg.get("normal_secondary", [24, 24, 27, 255]))
-        self.mod_pri_btn.set_rgba(c_cfg.get("modifier_primary", [30, 58, 138, 255]))
-        self.mod_sec_btn.set_rgba(c_cfg.get("modifier_secondary", [23, 37, 84, 255]))
+            p_idx = self.preset_combo.findData(kb.get("color_preset", "Mazhuka"))
+            self.preset_combo.setCurrentIndex(max(0, p_idx))
 
-        b_cfg = kb.get("border", {})
-        self.border_enabled_chk.setChecked(bool(b_cfg.get("enabled", True)))
-        self.border_width_spin.setValue(float(b_cfg.get("width", 2.0)))
-        self.border_radius_spin.setValue(float(b_cfg.get("radius", 8.0)))
-        self.border_color_btn.set_rgba(b_cfg.get("color", [113, 113, 122, 255]))
-        self.mod_border_color_btn.set_rgba(b_cfg.get("modifier_color", [96, 165, 250, 255]))
+            t_cfg = kb.get("text", {})
+            self.font_size_spin.setValue(int(t_cfg.get("font_size", 32)))
+            v_idx = self.variant_combo.findData(t_cfg.get("variant", "contracted"))
+            self.variant_combo.setCurrentIndex(max(0, v_idx))
+            self.text_color_btn.set_rgba(t_cfg.get("color", [244, 244, 245, 255]))
 
-        bg_cfg = kb.get("background", {})
-        self.bg_enabled_chk.setChecked(bool(bg_cfg.get("enabled", False)))
-        self.bg_color_btn.set_rgba(bg_cfg.get("color", [9, 9, 11, 140]))
+            l_cfg = kb.get("layout", {})
+            self._set_toggle_checked(self.show_icons_chk, bool(l_cfg.get("show_icons", True)), emit_signal=False, animate=False)
+            self._set_toggle_checked(self.repeat_count_chk, bool(l_cfg.get("repeat_count", True)), emit_signal=False, animate=False)
 
-        ch_cfg = ms.get("cursor_highlight", {})
-        self.show_clicks_chk.setChecked(bool(ch_cfg.get("show_clicks", True)))
-        self.always_visible_chk.setChecked(bool(ch_cfg.get("always_visible", False)))
-        self.cursor_radius_spin.setValue(int(ch_cfg.get("radius", 24)))
-        self.cursor_color_btn.set_rgba(ch_cfg.get("color", [56, 189, 248, 220]))
-        transp_val = max(0.0, min(1.0, float(ch_cfg.get("transparency", 0.78))))
-        self.cursor_transparency_slider.blockSignals(True)
-        self.cursor_transparency_slider.setValue(int(round(transp_val * 100)))
-        self.cursor_transparency_slider.blockSignals(False)
-        self.cursor_transparency_val_lbl.setText(f"{transp_val:.2f}")
+            c_cfg = kb.get("colors", {})
+            self._set_toggle_checked(self.highlight_mods_chk, bool(c_cfg.get("highlight_modifiers", True)), emit_signal=False, animate=False)
+            self._set_toggle_checked(self.gradient_chk, bool(c_cfg.get("gradient_enabled", False)), emit_signal=False, animate=False)
 
-        bi_cfg = ms.get("button_indicator", {})
-        show_ind = bool(bi_cfg.get("show_indicator", True))
-        self.show_indicator_chk.setChecked(show_ind)
-        self.keep_indicator_chk.setChecked(bool(bi_cfg.get("keep_indicator", False)) and show_ind)
-        self.show_drag_chk.setChecked(bool(bi_cfg.get("show_drag", True)))
-        self.left_click_color_btn.set_rgba(bi_cfg.get("left_click_color", [239, 68, 68, 245]))
-        self.mid_click_color_btn.set_rgba(bi_cfg.get("middle_click_color", [249, 115, 22, 245]))
-        self.right_click_color_btn.set_rgba(bi_cfg.get("right_click_color", [14, 165, 233, 245]))
-        self.wheel_color_btn.set_rgba(bi_cfg.get("wheel_color", [132, 204, 22, 245]))
-        self.drag_color_btn.set_rgba(bi_cfg.get("drag_color", [244, 114, 182, 245]))
+            g_dir = kb.get("gradient_direction", "vertical")
+            self.btn_grad_h.setChecked(g_dir == "horizontal")
+            self.btn_grad_v.setChecked(g_dir == "vertical")
+            self.btn_grad_d.setChecked(g_dir == "diagonal")
+            self._set_toggle_checked(self.gradient_inverted_chk, bool(kb.get("gradient_inverted", False)), emit_signal=False, animate=False)
 
-        self.i18n.set_language(gen.get("language", "system"))
-        self._retranslate_ui()
-        self._update_dependent_states()
-        self._syncing_ui = False
+            self.norm_pri_btn.set_rgba(c_cfg.get("normal_primary", [39, 39, 42, 255]))
+            self.norm_sec_btn.set_rgba(c_cfg.get("normal_secondary", [24, 24, 27, 255]))
+            self.mod_pri_btn.set_rgba(c_cfg.get("modifier_primary", [30, 58, 138, 255]))
+            self.mod_sec_btn.set_rgba(c_cfg.get("modifier_secondary", [23, 37, 84, 255]))
+
+            b_cfg = kb.get("border", {})
+            self._set_toggle_checked(self.border_enabled_chk, bool(b_cfg.get("enabled", True)), emit_signal=False, animate=False)
+            self.border_width_spin.setValue(float(b_cfg.get("width", 2.0)))
+            self.border_radius_spin.setValue(float(b_cfg.get("radius", 8.0)))
+            self.border_color_btn.set_rgba(b_cfg.get("color", [113, 113, 122, 255]))
+            self.mod_border_color_btn.set_rgba(b_cfg.get("modifier_color", [96, 165, 250, 255]))
+
+            bg_cfg = kb.get("background", {})
+            self._set_toggle_checked(self.bg_enabled_chk, bool(bg_cfg.get("enabled", False)), emit_signal=False, animate=False)
+            self.bg_color_btn.set_rgba(bg_cfg.get("color", [9, 9, 11, 140]))
+
+            ch_cfg = ms.get("cursor_highlight", {})
+            self._set_toggle_checked(self.show_clicks_chk, bool(ch_cfg.get("show_clicks", True)), emit_signal=False, animate=False)
+            self._set_toggle_checked(self.always_visible_chk, bool(ch_cfg.get("always_visible", False)), emit_signal=False, animate=False)
+            self.cursor_radius_spin.setValue(int(ch_cfg.get("radius", 24)))
+            self.cursor_color_btn.set_rgba(ch_cfg.get("color", [56, 189, 248, 220]))
+            transp_val = max(0.0, min(1.0, float(ch_cfg.get("transparency", 0.78))))
+            self.cursor_transparency_slider.blockSignals(True)
+            self.cursor_transparency_slider.setValue(int(round(transp_val * 100)))
+            self.cursor_transparency_slider.blockSignals(False)
+            self.cursor_transparency_val_lbl.setText(f"{transp_val:.2f}")
+
+            bi_cfg = ms.get("button_indicator", {})
+            show_ind = bool(bi_cfg.get("show_indicator", True))
+            self._set_toggle_checked(self.show_indicator_chk, show_ind, emit_signal=False, animate=False)
+            self._set_toggle_checked(
+                self.keep_indicator_chk,
+                bool(bi_cfg.get("keep_indicator", False)) and show_ind,
+                emit_signal=False,
+                animate=False,
+            )
+            self._set_toggle_checked(self.show_drag_chk, bool(bi_cfg.get("show_drag", True)), emit_signal=False, animate=False)
+            self.left_click_color_btn.set_rgba(bi_cfg.get("left_click_color", [239, 68, 68, 245]))
+            self.mid_click_color_btn.set_rgba(bi_cfg.get("middle_click_color", [249, 115, 22, 245]))
+            self.right_click_color_btn.set_rgba(bi_cfg.get("right_click_color", [14, 165, 233, 245]))
+            self.wheel_color_btn.set_rgba(bi_cfg.get("wheel_color", [132, 204, 22, 245]))
+            self.drag_color_btn.set_rgba(bi_cfg.get("drag_color", [244, 114, 182, 245]))
+
+            self.i18n.set_language(gen.get("language", "system"))
+            self._retranslate_ui()
+
+            accordions_cfg = ui_cfg.get("accordions")
+            if isinstance(accordions_cfg, dict):
+                if hasattr(self, "general_accordions") and self.general_accordions is not None:
+                    self.general_accordions.apply_states(accordions_cfg)
+                if hasattr(self, "keyboard_accordions") and self.keyboard_accordions is not None:
+                    self.keyboard_accordions.apply_states(accordions_cfg)
+
+            self._update_dependent_states()
+            self._apply_window_theme()
+        finally:
+            self._syncing_ui = False
 
     def _update_dependent_states(self) -> None:
         self.ignore_group.setEnabled(self.shortcut_filter_chk.isChecked())
@@ -2024,43 +2983,65 @@ class SettingsWindow(QWidget):
         self.history_count_spin.setEnabled(hist_on)
 
         grad_on = self.gradient_chk.isChecked()
+        if hasattr(self, "grad_content"):
+            self.grad_content.setVisible(grad_on)
         self.btn_grad_h.setEnabled(grad_on)
         self.btn_grad_v.setEnabled(grad_on)
         self.btn_grad_d.setEnabled(grad_on)
         self.gradient_inverted_chk.setEnabled(grad_on)
 
         mod_on = self.highlight_mods_chk.isChecked()
+        if hasattr(self, "mods_content"):
+            self.mods_content.setVisible(mod_on)
         self.mod_pri_btn.setEnabled(mod_on)
         self.mod_sec_btn.setEnabled(mod_on)
-        self.mod_border_color_btn.setEnabled(mod_on)
 
         b_on = self.border_enabled_chk.isChecked()
+        if hasattr(self, "border_content"):
+            self.border_content.setVisible(b_on)
         self.border_width_spin.setEnabled(b_on)
+        self.border_radius_spin.setEnabled(b_on)
         self.border_color_btn.setEnabled(b_on)
         self.mod_border_color_btn.setEnabled(b_on and mod_on)
 
-        self.bg_color_btn.setEnabled(self.bg_enabled_chk.isChecked())
+        bg_on = self.bg_enabled_chk.isChecked()
+        if hasattr(self, "bg_content"):
+            self.bg_content.setVisible(bg_on)
+        self.bg_color_btn.setEnabled(bg_on)
 
         show_ind = self.show_indicator_chk.isChecked()
         self.keep_indicator_chk.setEnabled(show_ind)
         if not show_ind and self.keep_indicator_chk.isChecked():
-            self.keep_indicator_chk.setChecked(False)
+            self._set_toggle_checked(self.keep_indicator_chk, False, emit_signal=False, animate=False)
 
-    def _on_key_style_changed(self, _index: int) -> None:
+    def _on_key_style_changed(self, style_key: Any = None) -> None:
         if self._syncing_ui:
             return
-        style_key = self.key_style_combo.currentData()
-        preset = STYLE_PRESETS.get(style_key)
-        if preset and "border" in preset:
+        if isinstance(style_key, int):
+            key = self.key_style_combo.currentData() if self.key_style_combo is not None else "simple"
+        else:
+            key = str(style_key or (self.key_style_strip.current_key() if self.key_style_strip is not None else "simple"))
+
+        border = None
+        if callable(resolve_key_preset):
+            border = resolve_key_preset(key).to_border_dict()
+        else:
+            preset = STYLE_PRESETS.get(key)
+            border = preset.get("border") if isinstance(preset, dict) else None
+
+        if isinstance(border, dict):
             self._syncing_ui = True
-            b = preset["border"]
-            if "enabled" in b:
-                self.border_enabled_chk.setChecked(bool(b["enabled"]))
-            if "width" in b:
-                self.border_width_spin.setValue(float(b["width"]))
-            if "radius" in b:
-                self.border_radius_spin.setValue(float(b["radius"]))
-            self._syncing_ui = False
+            try:
+                if "enabled" in border:
+                    self._set_toggle_checked(
+                        self.border_enabled_chk, bool(border["enabled"]), emit_signal=False, animate=False
+                    )
+                if "width" in border:
+                    self.border_width_spin.setValue(float(border["width"]))
+                if "radius" in border:
+                    self.border_radius_spin.setValue(float(border["radius"]))
+            finally:
+                self._syncing_ui = False
         self._on_any_change()
 
     def _on_color_preset_selected(self, _index: int) -> None:
@@ -2081,6 +3062,14 @@ class SettingsWindow(QWidget):
         self._syncing_ui = False
         self._on_any_change()
 
+        inverted = bool(getattr(self, "gradient_inverted_chk", None) and self.gradient_inverted_chk.isChecked())
+        accent = getattr(self._active_palette, "accent", "#F9D801") if self._active_palette else "#F9D801"
+        dark = bool(getattr(self, "_is_dark", True))
+        for attr in ("btn_grad_h", "btn_grad_v", "btn_grad_d"):
+            btn = getattr(self, attr, None)
+            if btn is not None and hasattr(btn, "set_gradient_state"):
+                btn.set_gradient_state(inverted, accent_hex=accent, dark=dark)
+
     def _target_screen_geometry(self, monitor_index: int) -> QRect:
         screens = QApplication.screens()
         if screens and 0 <= monitor_index < len(screens):
@@ -2089,7 +3078,6 @@ class SettingsWindow(QWidget):
         return primary.geometry() if primary else QRect(0, 0, 1920, 1080)
 
     def _compute_overlay_slot_geometry(self) -> tuple[QRect, QRect, int, int]:
-        """Calcula el QRect global de la tecla más reciente igual que en KeyOverlayWindow."""
         cfg = self._collect_into_config()
         gen_cfg = cfg.get("general", {})
         app_cfg = cfg.get("appearance", {})
@@ -2251,7 +3239,7 @@ class SettingsWindow(QWidget):
         ms = cfg["mouse"]
 
         gen["language"] = self.lang_combo.currentData() or "system"
-        gen["settings_theme"] = self.theme_combo.currentData() or "system"
+        gen["settings_theme"] = "dark" if self.dark_theme_chk.isChecked() else "light"
         gen["shortcut_filter_enabled"] = self.shortcut_filter_chk.isChecked()
         for k, cb in self.ignore_checks.items():
             gen["ignore_keys"][k] = cb.isChecked()
@@ -2265,6 +3253,13 @@ class SettingsWindow(QWidget):
             p.strip() for p in self.excluded_procs_edit.text().split(",") if p.strip()
         ]
 
+        ui_cfg = cfg.setdefault("ui", {})
+        ui_cfg["window_theme_preset"] = (
+            self.combo_window_theme.currentData()
+            or self.combo_window_theme.currentText()
+            or "mazhuka_studio"
+        )
+
         app_cfg["x"] = int(self.pos_x_spin.value())
         app_cfg["y"] = int(self.pos_y_spin.value())
         app_cfg["monitor_index"] = int(self.monitor_spin.value())
@@ -2273,8 +3268,14 @@ class SettingsWindow(QWidget):
         app_cfg["animation_speed"] = float(self.anim_speed_spin.value())
         app_cfg["global_opacity"] = float(self.opacity_spin.value())
 
-        kb["key_style"] = self.key_style_combo.currentData() or "simple"
-        kb["color_preset"] = self.preset_combo.currentData() or "Cyber"
+        if self.key_style_strip is not None:
+            kb["key_style"] = self.key_style_strip.current_key()
+        elif self.key_style_combo is not None:
+            kb["key_style"] = self.key_style_combo.currentData() or "simple"
+        else:
+            kb["key_style"] = "simple"
+
+        kb["color_preset"] = self.preset_combo.currentData() or "Mazhuka"
         kb["gradient_direction"] = self._selected_gradient_direction()
         kb["gradient_inverted"] = self.gradient_inverted_chk.isChecked()
 
@@ -2318,6 +3319,71 @@ class SettingsWindow(QWidget):
 
         return cfg
 
+    def _sync_history_accordion_state(self, enabled: bool) -> None:
+        """Condiciona el acordeón de historial al estado de Mostrar Historial."""
+        accordions = getattr(self, "general_accordions", None)
+        if accordions is None:
+            return
+        sec = accordions.get_section("general.history")
+        if sec is not None:
+            sec.set_condition_enabled(bool(enabled), collapse_when_disabled=False)
+
+    def _on_history_toggled(self, checked: bool) -> None:
+        """Actualiza la dependencia del acordeón de historial y propaga el cambio."""
+        self._sync_history_accordion_state(checked)
+        self._on_any_change()
+
+    def _on_shortcut_filter_toggled(self, checked: bool) -> None:
+        """Habilita el contenido del filtro y despliega el acordeón si se activa."""
+        if hasattr(self, "sec_shortcut_filter") and self.sec_shortcut_filter is not None:
+            self.sec_shortcut_filter.set_condition_enabled(
+                bool(checked), collapse_when_disabled=False
+            )
+            if checked and not self.sec_shortcut_filter.is_expanded():
+                self.sec_shortcut_filter.set_expanded(True)
+        self._update_dependent_states()
+        self._on_any_change()
+
+    def _on_accordions_changed(self, states: Dict[str, bool]) -> None:
+        """Persiste el estado abierto/cerrado de los acordeones en config['ui']['accordions']."""
+        if self._syncing_ui:
+            return
+        ui_cfg = self.cfg_mgr.config.setdefault("ui", {})
+        merged = dict(ui_cfg.get("accordions") or {})
+        merged.update(states)
+        ui_cfg["accordions"] = merged
+        self.cfg_mgr.save()
+
+    def _on_grad_dir_clicked(self) -> None:
+        sender = self.sender()
+        buttons = (
+            getattr(self, "btn_grad_h", None),
+            getattr(self, "btn_grad_v", None),
+            getattr(self, "btn_grad_d", None),
+        )
+        for btn in buttons:
+            if btn is None:
+                continue
+            btn.blockSignals(True)
+            btn.setChecked(btn is sender)
+            btn.blockSignals(False)
+
+        inverted = bool(
+            getattr(self, "gradient_inverted_chk", None)
+            and self.gradient_inverted_chk.isChecked()
+        )
+        accent = (
+            getattr(self._active_palette, "accent", "#F9D801")
+            if getattr(self, "_active_palette", None)
+            else "#F9D801"
+        )
+        dark = bool(getattr(self, "_is_dark", True))
+        for btn in buttons:
+            if btn is not None and hasattr(btn, "set_gradient_state"):
+                btn.set_gradient_state(inverted, accent_hex=accent, dark=dark)
+
+        self._on_any_change()
+
     def _on_any_change(self) -> None:
         if self._syncing_ui:
             return
@@ -2341,14 +3407,12 @@ class SettingsWindow(QWidget):
                     self.cfg_mgr.config["appearance"]["y"] = int(resolved_y)
                     self.cfg_mgr.save()
                     self.load_from_config()
-                    self._apply_window_theme()
                     self.i18n.set_language(self.cfg_mgr.config["general"].get("language", "system"))
                     self.config_changed.emit(self.cfg_mgr.config)
                     return
 
             self.cfg_mgr.save()
             self.load_from_config()
-            self._apply_window_theme()
             self.i18n.set_language(self.cfg_mgr.config["general"].get("language", "system"))
             self.config_changed.emit(self.cfg_mgr.config)
 

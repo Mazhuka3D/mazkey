@@ -1,11 +1,24 @@
+from collections import deque
 import math
 import sys
-from typing import Optional, Tuple
+import time
+from typing import Deque, Optional, Tuple
+
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from key_renderer import rgba_to_qcolor
+from render.mouse_layouts import (
+    build_button_segments,
+    build_mouse_brush,
+    build_shape_path,
+    clamp_rgba,
+    compute_drag_ring_indicator,
+    resolve_drag_mode,
+    resolve_mouse_shape,
+    resolve_mouse_variant,
+)
 
 
 class CursorOverlay(QWidget):
@@ -25,6 +38,9 @@ class CursorOverlay(QWidget):
         self._closing: bool = False
         self._preview_idle_transparency: bool = False
 
+        self._drag_trail: Deque[Tuple[float, float, float]] = deque(maxlen=18)
+        self._drag_vector: Tuple[float, float] = (0.0, 0.0)
+
         flags = (
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -42,7 +58,6 @@ class CursorOverlay(QWidget):
         self._anim_timer.timeout.connect(self._step_animation)
         self._anim_timer.start(16)
 
-        # Temporizador para detectar cuando se detiene la rueda del ratón
         self._scroll_stop_timer = QTimer(self)
         self._scroll_stop_timer.setSingleShot(True)
         self._scroll_stop_timer.setInterval(180)
@@ -52,6 +67,7 @@ class CursorOverlay(QWidget):
         self._closing = True
         self._anim_timer.stop()
         self._scroll_stop_timer.stop()
+        self._drag_trail.clear()
         self.hide()
 
     def update_config(
@@ -69,6 +85,7 @@ class CursorOverlay(QWidget):
             self.active_scroll = None
             self.is_dragging = False
             self.pulse_progress = 0.0
+            self._drag_trail.clear()
             if self.cursor_pos is None:
                 from PySide6.QtGui import QCursor
 
@@ -99,28 +116,39 @@ class CursorOverlay(QWidget):
     ) -> None:
         if self._closing:
             return
+        prev_pos = self.cursor_pos
         self.cursor_pos = pos
+        was_dragging = self.is_dragging
         self.is_dragging = dragging
+
+        now = time.monotonic()
+        if dragging:
+            if not was_dragging:
+                self._drag_trail.clear()
+                self._drag_vector = (0.0, 0.0)
+            if prev_pos is not None:
+                dx = float(pos[0] - prev_pos[0])
+                dy = float(pos[1] - prev_pos[1])
+                if (dx * dx + dy * dy) > 1.0:
+                    vx, vy = self._drag_vector
+                    self._drag_vector = (vx * 0.55 + dx * 0.45, vy * 0.55 + dy * 0.45)
+            self._drag_trail.append((float(pos[0]), float(pos[1]), now))
+        elif was_dragging:
+            self._drag_trail.clear()
+            self._drag_vector = (0.0, 0.0)
 
         show_clicks = bool(self.mouse_cfg.get("cursor_highlight", {}).get("show_clicks", True))
 
         if pressed and button:
             self.active_button = button
-            if show_clicks:
-                self.pulse_progress = 1.0
-            else:
-                self.pulse_progress = 0.0
+            self.pulse_progress = 1.0 if show_clicks else 0.0
         elif not pressed and button == self.active_button:
             self.active_button = None
 
         if scroll_dir:
             self.active_scroll = scroll_dir
             self._scroll_held = True
-            if show_clicks:
-                # Mantiene el aro contraído de forma estable mientras rueda sin parpadear
-                self.pulse_progress = 0.5
-            else:
-                self.pulse_progress = 0.0
+            self.pulse_progress = 0.5 if show_clicks else 0.0
             self._scroll_stop_timer.start()
 
         self._move_to_cursor()
@@ -131,7 +159,11 @@ class CursorOverlay(QWidget):
         if not self.cursor_pos:
             return
         radius = int(self.mouse_cfg.get("cursor_highlight", {}).get("radius", 24))
-        pad = 42
+        bi_cfg = self.mouse_cfg.get("button_indicator", {})
+        drag_mode = resolve_drag_mode(bi_cfg.get("drag_mode", "both"))
+
+        trail_pad = 140 if (self.is_dragging and drag_mode in ("trail", "both")) else 0
+        pad = max(48, int(radius * 0.75)) + trail_pad
         size = (radius + pad) * 2
         self.resize(size, size)
         x, y = self.cursor_pos
@@ -183,6 +215,14 @@ class CursorOverlay(QWidget):
             self.pulse_progress = max(0.0, self.pulse_progress - 0.08)
             changed = True
 
+        if self._drag_trail:
+            now = time.monotonic()
+            before = len(self._drag_trail)
+            while self._drag_trail and (now - self._drag_trail[0][2]) > 0.28:
+                self._drag_trail.popleft()
+            if len(self._drag_trail) != before:
+                changed = True
+
         if changed:
             self._refresh_visibility()
             self.update()
@@ -190,7 +230,7 @@ class CursorOverlay(QWidget):
     def _draw_wheel_arrow(
         self, painter: QPainter, tip: QPointF, direction: str, color: QColor
     ) -> None:
-        """Dibuja una flecha clara hacia arriba o hacia abajo."""
+        """Dibuja ambas flechas en la misma zona superior, evitando invadir el aro."""
         painter.save()
         painter.setPen(
             QPen(
@@ -202,22 +242,79 @@ class CursorOverlay(QWidget):
             )
         )
         painter.setBrush(color)
+
+        span = 11.0
+        head_len = 5.5
+        half_w = 4.5
+
         if direction == "up":
-            tail = QPointF(tip.x(), tip.y() + 11.0)
+            # Punta arriba, mástil hacia abajo (dentro del radio superior)
+            tail = QPointF(tip.x(), tip.y() + span)
             head = QPolygonF([
                 tip,
-                QPointF(tip.x() - 4.5, tip.y() + 5.5),
-                QPointF(tip.x() + 4.5, tip.y() + 5.5),
+                QPointF(tip.x() - half_w, tip.y() + head_len),
+                QPointF(tip.x() + half_w, tip.y() + head_len),
             ])
         else:
-            tail = QPointF(tip.x(), tip.y() - 11.0)
+            # Misma franja vertical que 'up', pero punta apuntando hacia abajo
+            top_y = tip.y()
+            bottom_y = tip.y() + span
+            tail = QPointF(tip.x(), top_y)
+            down_tip = QPointF(tip.x(), bottom_y)
             head = QPolygonF([
-                tip,
-                QPointF(tip.x() - 4.5, tip.y() - 5.5),
-                QPointF(tip.x() + 4.5, tip.y() - 5.5),
+                down_tip,
+                QPointF(down_tip.x() - half_w, down_tip.y() - head_len),
+                QPointF(down_tip.x() + half_w, down_tip.y() - head_len),
             ])
+            painter.drawLine(tail, down_tip)
+            painter.drawPolygon(head)
+            painter.restore()
+            return
+
         painter.drawLine(tail, tip)
         painter.drawPolygon(head)
+        painter.restore()
+
+    def _draw_drag_trail(self, painter: QPainter, color: QColor) -> None:
+        """Dibuja la estela de arrastre en coordenadas locales de la ventana."""
+        if len(self._drag_trail) < 2:
+            return
+        now = time.monotonic()
+        pts = list(self._drag_trail)
+        for i in range(1, len(pts)):
+            x0, y0, _ = pts[i - 1]
+            x1, y1, ts1 = pts[i]
+            age_ratio = max(0.0, min(1.0, 1.0 - (now - ts1) / 0.28))
+            frac = (i / len(pts)) * age_ratio
+            if frac <= 0.02:
+                continue
+            seg_col = QColor(color)
+            seg_col.setAlpha(int(color.alpha() * frac * 0.75))
+            pen = QPen(seg_col, max(2.0, 8.0 * frac), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(
+                QPointF(x0 - self.x(), y0 - self.y()),
+                QPointF(x1 - self.x(), y1 - self.y()),
+            )
+
+    def _draw_drag_ring_arrow(
+        self, painter: QPainter, center: QPointF, radius: float, shape: str, color: QColor
+    ) -> None:
+        """Dibuja únicamente el triángulo exterior direccional alrededor del perímetro."""
+        dx, dy = self._drag_vector
+        pos, angle = compute_drag_ring_indicator(center, radius, shape, dx, dy)
+        painter.save()
+        painter.translate(pos)
+        painter.rotate(math.degrees(angle))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        arrow = QPolygonF([
+            QPointF(10.0, 0.0),
+            QPointF(-5.0, -5.5),
+            QPointF(-2.5, 0.0),
+            QPointF(-5.0, 5.5),
+        ])
+        painter.drawPolygon(arrow)
         painter.restore()
 
     def paintEvent(self, event) -> None:
@@ -232,6 +329,7 @@ class CursorOverlay(QWidget):
         show_indicator = bool(bi_cfg.get("show_indicator", True))
         keep_indicator = bool(bi_cfg.get("keep_indicator", False)) and show_indicator
         show_drag = bool(bi_cfg.get("show_drag", True)) and show_indicator
+        drag_mode = resolve_drag_mode(bi_cfg.get("drag_mode", "both"))
 
         raw_action = (
             self.active_button is not None
@@ -252,83 +350,108 @@ class CursorOverlay(QWidget):
         painter = QPainter(self)
         if not painter.isActive():
             return
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        idle_transparency = max(0.0, min(1.0, float(ch_cfg.get("transparency", 0.78))))
-        idle_alpha = 1.0 - idle_transparency
-        base_alpha = 1.0 if has_mouse_action else idle_alpha
-        painter.setOpacity(max(0.0, min(1.0, base_alpha * self.global_opacity)))
+            idle_transparency = max(0.0, min(1.0, float(ch_cfg.get("transparency", 0.78))))
+            idle_alpha = 1.0 - idle_transparency
+            base_alpha = 1.0 if has_mouse_action else idle_alpha
+            painter.setOpacity(max(0.0, min(1.0, base_alpha * self.global_opacity)))
 
-        center = QPointF(self.width() / 2.0, self.height() / 2.0)
-        base_radius = float(ch_cfg.get("radius", 24))
-        ring_color = rgba_to_qcolor(ch_cfg.get("color", [56, 189, 248, 220]))
+            center = QPointF(self.width() / 2.0, self.height() / 2.0)
+            base_radius = float(ch_cfg.get("radius", 24))
+            shape = resolve_mouse_shape(ch_cfg.get("shape", bi_cfg.get("shape", "circle")))
+            variant = resolve_mouse_variant(ch_cfg.get("variant", bi_cfg.get("variant", "solid")))
 
-        left_click_col = rgba_to_qcolor(bi_cfg.get("left_click_color", [239, 68, 68, 245]))
-        mid_click_col = rgba_to_qcolor(bi_cfg.get("middle_click_color", [249, 115, 22, 245]))
-        right_click_col = rgba_to_qcolor(bi_cfg.get("right_click_color", [14, 165, 233, 245]))
-        wheel_color = rgba_to_qcolor(bi_cfg.get("wheel_color", [132, 204, 22, 245]))
-        drag_color = rgba_to_qcolor(bi_cfg.get("drag_color", [244, 114, 182, 245]))
+            ring_rgba = clamp_rgba(ch_cfg.get("color"), (56, 189, 248, 220))
+            ring_color = rgba_to_qcolor(ring_rgba)
 
-        effective_pulse = self.pulse_progress if show_clicks else 0.0
-        scale = 1.0 - 0.22 * math.sin(effective_pulse * math.pi)
-        r = base_radius * scale
+            left_click_col = rgba_to_qcolor(clamp_rgba(bi_cfg.get("left_click_color"), (239, 68, 68, 245)))
+            mid_click_col = rgba_to_qcolor(clamp_rgba(bi_cfg.get("middle_click_color"), (249, 115, 22, 245)))
+            right_click_col = rgba_to_qcolor(clamp_rgba(bi_cfg.get("right_click_color"), (14, 165, 233, 245)))
+            wheel_color = rgba_to_qcolor(clamp_rgba(bi_cfg.get("wheel_color"), (132, 204, 22, 245)))
+            drag_color = rgba_to_qcolor(clamp_rgba(bi_cfg.get("drag_color"), (244, 114, 182, 245)))
 
-        if always_visible or self._preview_idle_transparency or (show_clicks and has_mouse_action):
-            painter.setPen(QPen(ring_color, 3.0))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(center, r, r)
+            if show_drag and self.is_dragging and drag_mode in ("trail", "both"):
+                self._draw_drag_trail(painter, drag_color)
 
-        if show_indicator and (keep_indicator or has_mouse_action):
-            out_r = r + 3.0
-            arc_rect = QRectF(center.x() - out_r, center.y() - out_r, out_r * 2, out_r * 2)
+            effective_pulse = self.pulse_progress if show_clicks else 0.0
+            scale = 1.0 - 0.22 * math.sin(effective_pulse * math.pi)
+            r = base_radius * scale
 
-            left_active = self.active_button == "left"
-            right_active = self.active_button == "right"
-            mid_active = self.active_button == "middle"
+            shape_path = build_shape_path(center, r, shape=shape)
+            if always_visible or self._preview_idle_transparency or (show_clicks and has_mouse_action):
+                painter.setPen(QPen(ring_color, 3.0))
+                if variant == "solid":
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                else:
+                    painter.setBrush(build_mouse_brush(center, r, ring_rgba, variant=variant))
+                painter.drawPath(shape_path)
 
-            left_color = left_click_col if left_active else ring_color
-            left_w = 7.0 if left_active else 4.0
-            painter.setPen(QPen(left_color, left_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            painter.drawArc(arc_rect, 118 * 16, 42 * 16)
+            if show_indicator and (keep_indicator or has_mouse_action):
+                left_active = self.active_button == "left"
+                right_active = self.active_button == "right"
+                mid_active = self.active_button == "middle"
 
-            mid_color = mid_click_col if mid_active else ring_color
-            mid_w = 6.0 if mid_active else 3.0
-            painter.setPen(QPen(mid_color, mid_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            painter.drawArc(arc_rect, 70 * 16, 40 * 16)
+                if shape == "circle":
+                    out_r = r + 3.0
+                    arc_rect = QRectF(center.x() - out_r, center.y() - out_r, out_r * 2, out_r * 2)
 
-            right_color = right_click_col if right_active else ring_color
-            right_w = 7.0 if right_active else 4.0
-            painter.setPen(QPen(right_color, right_w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            painter.drawArc(arc_rect, 20 * 16, 42 * 16)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.setPen(
+                        QPen(
+                            left_click_col if left_active else ring_color,
+                            7.0 if left_active else 4.0,
+                            Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap,
+                        )
+                    )
+                    painter.drawArc(arc_rect, 118 * 16, 42 * 16)
 
-        if show_indicator and self.active_scroll == "up":
-            self._draw_wheel_arrow(
-                painter,
-                QPointF(center.x(), center.y() - r * 0.65),
-                "up",
-                wheel_color,
-            )
-        elif show_indicator and self.active_scroll == "down":
-            self._draw_wheel_arrow(
-                painter,
-                QPointF(center.x(), center.y() + r * 0.65),
-                "down",
-                wheel_color,
-            )
+                    painter.setPen(
+                        QPen(
+                            mid_click_col if mid_active else ring_color,
+                            6.0 if mid_active else 3.0,
+                            Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap,
+                        )
+                    )
+                    painter.drawArc(arc_rect, 70 * 16, 40 * 16)
 
-        if show_drag and self.is_dragging:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(drag_color)
+                    painter.setPen(
+                        QPen(
+                            right_click_col if right_active else ring_color,
+                            7.0 if right_active else 4.0,
+                            Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap,
+                        )
+                    )
+                    painter.drawArc(arc_rect, 20 * 16, 42 * 16)
+                else:
+                    segments = build_button_segments(center, r, shape=shape, active_button=self.active_button)
+                    color_map = {
+                        "left": left_click_col,
+                        "middle": mid_click_col,
+                        "right": right_click_col,
+                    }
+                    for btn_key in ("left", "middle", "right"):
+                        seg_path: Optional[QPainterPath] = segments.get(btn_key)
+                        if seg_path is None or seg_path.isEmpty():
+                            continue
+                        col = color_map[btn_key] if self.active_button == btn_key else ring_color
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(col)
+                        painter.drawPath(seg_path)
 
-            left_tri = QPolygonF([
-                QPointF(center.x() - r - 15, center.y()),
-                QPointF(center.x() - r - 4, center.y() - 6),
-                QPointF(center.x() - r - 4, center.y() + 6),
-            ])
-            right_tri = QPolygonF([
-                QPointF(center.x() + r + 15, center.y()),
-                QPointF(center.x() + r + 4, center.y() - 6),
-                QPointF(center.x() + r + 4, center.y() + 6),
-            ])
-            painter.drawPolygon(left_tri)
-            painter.drawPolygon(right_tri)
+            if show_indicator and self.active_scroll in ("up", "down"):
+                self._draw_wheel_arrow(
+                    painter,
+                    QPointF(center.x(), center.y() - r * 0.65),
+                    self.active_scroll,
+                    wheel_color,
+                )
+
+            if show_drag and self.is_dragging and drag_mode in ("ring_arrow", "both"):
+                self._draw_drag_ring_arrow(painter, center, r, shape, drag_color)
+        finally:
+            painter.end()
