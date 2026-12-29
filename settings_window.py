@@ -34,7 +34,7 @@ from config_manager import COLOR_PRESETS, STYLE_PRESETS, ConfigManager
 from i18n_manager import I18nManager
 from key_renderer import rgba_to_qcolor
 
-APP_VERSION = "1.2.0-beta"
+APP_VERSION = "1.2.0"
 DISCORD_INVITE_URL = "https://discord.gg/KaQ8VeV4zz"
 GITHUB_WEB_URL = "[https://mazhuka3d.github.io/mazkey/](https://mazhuka3d.github.io/mazkey/)"
 YOUTUBE_CHANNEL_URL = "[https://www.youtube.com/@Mazkey-oficial](https://www.youtube.com/@Mazkey-oficial)"
