@@ -1,7 +1,7 @@
 [Setup]
 AppId={{8F3B9A12-4C7D-4E2A-9B11-5D6E8F1A2B3C}
 AppName=Mazkey
-AppVersion=1.2.0-beta
+AppVersion=1.2.0
 AppPublisher=Mazkey
 ; Instala en C:\Program Files\Mazkey para todos los usuarios; la configuración va al %APPDATA% de cada usuario
 DefaultDirName={autopf}\Mazkey
