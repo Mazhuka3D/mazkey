@@ -4,8 +4,8 @@ import sys
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSignalBlocker, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -1374,6 +1374,7 @@ class SettingsWindow(QWidget):
             popup_fg = "#F8FAFC"
             groove_bg = "#334155"
             handle_bg = "#3B82F6"
+            accent = handle_bg
         else:
             panel_bg = "rgba(255, 255, 255, 215)"
             nav_bg = "rgba(226, 232, 240, 220)"
@@ -1394,6 +1395,7 @@ class SettingsWindow(QWidget):
             popup_fg = "#0F172A"
             groove_bg = "#CBD5E1"
             handle_bg = "#2563EB"
+            accent = handle_bg
 
         self.nav_panel.setStyleSheet(
             f"QFrame {{ background-color: {nav_bg}; border-radius: 12px; border: 1px solid {border_col}; }}"
@@ -1533,6 +1535,23 @@ class SettingsWindow(QWidget):
                 padding: 6px 12px;
                 font-weight: 600;
             }}
+            QFrame#ContentPanel QPushButton[dashedPicker="true"] {{
+              background-color: {hover_bg};
+              color: {fg};
+              border: 1.5px dashed {accent};
+              border-radius: 7px;
+              padding: 6px 8px;
+              line-height: 1.2;
+          }}
+          QFrame#ContentPanel QPushButton[dashedPicker="true"]:hover {{
+              background-color: {input_bg};
+              border-style: solid;
+          }}
+          QFrame#ContentPanel QPushButton[dashedPicker="true"]:pressed {{
+              background-color: {sel_bg};
+              color: {sel_fg};
+              border-style: solid;
+          }}
             QFrame#ContentPanel QPushButton:hover {{ border-color: {border_col}; background-color: {hover_bg}; }}
             QFrame#ContentPanel QPushButton#reset_tab_btn {{
                 color: {fg};
@@ -1553,8 +1572,18 @@ class SettingsWindow(QWidget):
         if hasattr(self, "general_accordions") and self.general_accordions is not None and v2_palette is not None:
             self.general_accordions.apply_palette(v2_palette)
 
+        if hasattr(self, "appearance_accordions") and self.appearance_accordions is not None and v2_palette is not None:
+            self.appearance_accordions.apply_palette(v2_palette)
+
         if hasattr(self, "keyboard_accordions") and self.keyboard_accordions is not None and v2_palette is not None:
             self.keyboard_accordions.apply_palette(v2_palette)
+
+        if v2_palette is not None:
+            for sec_name in ("sec_key_layout", "sec_mouse_layout"):
+                sec = getattr(self, sec_name, None)
+                if sec is not None and hasattr(sec, "apply_palette"):
+                    sec.apply_palette(v2_palette)
+                    refresh_widget_style(sec)
 
         if v2_palette is not None:
             inverted = bool(getattr(self, "gradient_inverted_chk", None) and self.gradient_inverted_chk.isChecked())
@@ -1784,47 +1813,102 @@ class SettingsWindow(QWidget):
     def _build_appearance_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
 
-        self.grp_appearance = QGroupBox("Apariencia")
-        grid = QGridLayout(self.grp_appearance)
+        # --- Monitor (fuera de acordeón, acotado a pantallas reales) ---
+        mon_card = QFrame(w)
+        mon_card.setProperty("groupCard", True)
+        mon_grid = QGridLayout(mon_card)
+        mon_grid.setContentsMargins(10, 8, 10, 8)
+        mon_grid.setSpacing(6)
+
+        self.monitor_combo = QComboBox()
+        self.monitor_combo.addItem(
+            self._tr("appearance.monitor_all", "0 — Todos los monitores", "0 — All monitors"),
+            0,
+        )
+        screens = QGuiApplication.screens() if QGuiApplication.instance() else []
+        for idx, scr in enumerate(screens, start=1):
+            name = (scr.name() or "").strip()
+            label = f"{idx} — {name}" if name else f"{idx}"
+            self.monitor_combo.addItem(label, idx)
+        self.monitor_combo.currentIndexChanged.connect(self._on_any_change)
+
+        # Alias/compatibilidad si algún método lee monitor_spin o sincroniza el valor
+        self.monitor_spin = ScrubSpinBox()
+        self.monitor_spin.setRange(0, max(1, len(screens)))
+        self.monitor_spin.hide()
+
+        self.lbl_monitor = QLabel("Monitor:")
+        mon_desc = QLabel(
+            "Selecciona el monitor donde mostrar el layout de teclas (0 para todas las pantallas)."
+        )
+        mon_desc.setProperty("mutedText", True)
+        mon_desc.setWordWrap(True)
+        self.monitor_combo.setToolTip(mon_desc.text())
+
+        mon_grid.addWidget(self.lbl_monitor, 0, 0)
+        mon_grid.addWidget(self.monitor_combo, 0, 1)
+        mon_grid.addWidget(mon_desc, 1, 0, 1, 2)
+        layout.addWidget(mon_card)
+
+        # --- Acordeones exclusivos de Apariencia ---
+        self.appearance_accordions = AccordionGroup(exclusive=True, parent=w)
+
+        # 1) Layout del Teclado
+        self.sec_key_layout = AccordionSection(
+            "appearance.key_layout",
+            self._tr("appearance.key_layout", "Layout del Teclado", "Keyboard Layout"),
+            expanded=True,
+            palette=self._active_palette,
+        )
+        kl_card = QFrame(self.sec_key_layout.body_frame)
+        kl_card.setProperty("groupCard", True)
+        kl_grid = QGridLayout(kl_card)
+        kl_grid.setContentsMargins(10, 8, 10, 8)
+        kl_grid.setSpacing(8)
 
         self.pos_x_spin = ScrubSpinBox()
         self.pos_x_spin.setRange(-10000, 10000)
+        self.pos_x_spin.setToolTip("Arrastra para ajustar (Shift = precisión fina). Clic simple para escribir.")
         self.pos_x_spin.valueChanged.connect(self._on_any_change)
         self.pos_x_spin.value_scrubbed.connect(lambda _: self._on_any_change())
 
         self.pos_y_spin = ScrubSpinBox()
         self.pos_y_spin.setRange(-10000, 10000)
+        self.pos_y_spin.setToolTip("Arrastra para ajustar (Shift = precisión fina). Clic simple para escribir.")
         self.pos_y_spin.valueChanged.connect(self._on_any_change)
         self.pos_y_spin.value_scrubbed.connect(lambda _: self._on_any_change())
 
-        self.pick_pos_btn = QPushButton("Arrastrar cuadro en pantalla...")
+        self.pick_pos_btn = QPushButton("Arrastrar cuadro\nen pantalla...")
+        self.pick_pos_btn.setFixedWidth(155)
+        self.pick_pos_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.pick_pos_btn.setProperty("dashedPicker", True)
+        self.pick_pos_btn.setToolTip("Muestra un recuadro en pantalla para elegir X e Y arrastrando.")
         self.pick_pos_btn.clicked.connect(self._start_position_picker)
+        self.pick_pos_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        pos_container = QWidget()
-        pos_vlay = QVBoxLayout(pos_container)
-        pos_vlay.setContentsMargins(0, 0, 0, 0)
-        pos_vlay.setSpacing(6)
-
-        xy_row = QHBoxLayout()
-        xy_row.setContentsMargins(0, 0, 0, 0)
-        xy_row.addWidget(QLabel("X:"))
-        xy_row.addWidget(self.pos_x_spin)
-        xy_row.addWidget(QLabel("Y:"))
-        xy_row.addWidget(self.pos_y_spin)
-
-        pos_vlay.addLayout(xy_row)
-        pos_vlay.addWidget(self.pick_pos_btn)
-
-        self.monitor_spin = ScrubSpinBox()
-        self.monitor_spin.setRange(0, 16)
-        self.monitor_spin.valueChanged.connect(self._on_any_change)
-        self.monitor_spin.value_scrubbed.connect(lambda _: self._on_any_change())
+        pos_row = QHBoxLayout()
+        pos_row.setSpacing(8)
+        xy_box = QVBoxLayout()
+        xy_box.setSpacing(6)
+        x_lay = QHBoxLayout()
+        x_lay.addWidget(QLabel("X:"))
+        x_lay.addWidget(self.pos_x_spin)
+        y_lay = QHBoxLayout()
+        y_lay.addWidget(QLabel("Y:"))
+        y_lay.addWidget(self.pos_y_spin)
+        xy_box.addLayout(x_lay)
+        xy_box.addLayout(y_lay)
+        pos_row.addLayout(xy_box, stretch=1)
+        pos_row.addWidget(self.pick_pos_btn, 0)
 
         self.duration_spin = ScrubDoubleSpinBox()
         self.duration_spin.setRange(0.2, 30.0)
         self.duration_spin.setDecimals(2)
         self.duration_spin.setSingleStep(0.1)
+        self.duration_spin.setToolTip("Tiempo que permanece visible cada pulsación en pantalla.")
         self.duration_spin.valueChanged.connect(self._on_any_change)
         self.duration_spin.value_scrubbed.connect(lambda _: self._on_any_change())
 
@@ -1837,46 +1921,125 @@ class SettingsWindow(QWidget):
         self.anim_style_combo.addItem("Desenfoque (Blur)", "blur")
         self.anim_style_combo.currentIndexChanged.connect(self._on_any_change)
 
+        self.anim_speed_slider = QSlider(Qt.Orientation.Horizontal)
+        self.anim_speed_slider.setRange(0, 1000)
         self.anim_speed_spin = ScrubDoubleSpinBox(normal_delta_per_px=0.01, fine_delta_per_px=0.001)
         self.anim_speed_spin.setRange(0.0, 1.0)
         self.anim_speed_spin.setDecimals(3)
         self.anim_speed_spin.setSingleStep(0.05)
-        self.anim_speed_spin.valueChanged.connect(self._on_any_change)
+        self.anim_speed_spin.setToolTip("Arrastra para ajustar (Shift = precisión fina). Clic simple para escribir.")
+
+        def _sync_speed_from_slider(val: int) -> None:
+            with QSignalBlocker(self.anim_speed_spin):
+                self.anim_speed_spin.setValue(val / 1000.0)
+            self._on_any_change()
+
+        def _sync_speed_from_spin(val: float) -> None:
+            with QSignalBlocker(self.anim_speed_slider):
+                self.anim_speed_slider.setValue(round(val * 1000))
+            self._on_any_change()
+
+        self.anim_speed_slider.valueChanged.connect(_sync_speed_from_slider)
+        self.anim_speed_spin.valueChanged.connect(_sync_speed_from_spin)
         self.anim_speed_spin.value_scrubbed.connect(lambda _: self._on_any_change())
 
+        speed_row = QHBoxLayout()
+        speed_row.addWidget(self.anim_speed_slider, stretch=1)
+        speed_row.addWidget(self.anim_speed_spin)
+
+        self.lbl_pos = QLabel("Posición:")
+        self.lbl_duration = QLabel("Duración (s):")
+        self.lbl_anim = QLabel("Animación:")
+        self.lbl_anim_speed = QLabel("Velocidad de Animación (0-1):")
+
+        self._bind_scrub_label(self.lbl_duration, self.duration_spin)
+        self._bind_scrub_label(self.lbl_anim_speed, self.anim_speed_spin)
+
+        kl_grid.addWidget(self.lbl_pos, 0, 0, Qt.AlignmentFlag.AlignTop)
+        kl_grid.addLayout(pos_row, 0, 1)
+        kl_grid.addWidget(self.lbl_duration, 1, 0)
+        kl_grid.addWidget(self.duration_spin, 1, 1)
+        kl_grid.addWidget(self.lbl_anim, 2, 0)
+        kl_grid.addWidget(self.anim_style_combo, 2, 1)
+        kl_grid.addWidget(self.lbl_anim_speed, 3, 0)
+        kl_grid.addLayout(speed_row, 3, 1)
+        self.sec_key_layout.add_widget(kl_card)
+
+        # 2) Layout del Ratón (formas + variantes de degradado/alfa)
+        self.sec_mouse_layout = AccordionSection(
+            "appearance.mouse_layout",
+            self._tr("appearance.mouse_layout", "Layout del Ratón", "Mouse Layout"),
+            expanded=False,
+            palette=self._active_palette,
+        )
+        ml_card = QFrame(self.sec_mouse_layout.body_frame)
+        ml_card.setProperty("groupCard", True)
+        ml_grid = QGridLayout(ml_card)
+        ml_grid.setContentsMargins(10, 8, 10, 8)
+        ml_grid.setSpacing(8)
+
+        self.mouse_shape_combo = QComboBox()
+        self.mouse_shape_combo.addItem("Circular", "circle")
+        self.mouse_shape_combo.addItem("Cuadrado romo", "rounded_square")
+        self.mouse_shape_combo.addItem("Cuadrado romo (45°)", "rounded_diamond")
+        self.mouse_shape_combo.currentIndexChanged.connect(self._on_any_change)
+
+        self.mouse_variant_combo = QComboBox()
+        self.mouse_variant_combo.addItem("Por defecto (sin degradado)", "none")
+        self.mouse_variant_combo.addItem("Degradado interior leve", "inner_gradient")
+        self.mouse_variant_combo.addItem("Degradado exterior leve", "outer_gradient")
+        self.mouse_variant_combo.addItem("Relleno", "alpha_fill")
+        self.mouse_variant_combo.currentIndexChanged.connect(self._on_any_change)
+
+        self.lbl_mouse_shape = QLabel("Estilo de layout:")
+        self.lbl_mouse_variant = QLabel("Variante:")
+        ml_grid.addWidget(self.lbl_mouse_shape, 0, 0)
+        ml_grid.addWidget(self.mouse_shape_combo, 0, 1)
+        ml_grid.addWidget(self.lbl_mouse_variant, 1, 0)
+        ml_grid.addWidget(self.mouse_variant_combo, 1, 1)
+        self.sec_mouse_layout.add_widget(ml_card)
+
+        self.appearance_accordions.add_section(self.sec_key_layout)
+        self.appearance_accordions.add_section(self.sec_mouse_layout)
+        self.appearance_accordions.states_changed.connect(self._on_accordions_changed)
+        layout.addWidget(self.appearance_accordions)
+
+        # --- Opacidad Global (slider + casillero híbrido) ---
+        op_card = QFrame(w)
+        op_card.setProperty("groupCard", True)
+        op_lay = QHBoxLayout(op_card)
+        op_lay.setContentsMargins(10, 8, 10, 8)
+        op_lay.setSpacing(8)
+
+        self.lbl_opacity = QLabel("Opacidad global:")
+        self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.opacity_slider.setRange(200, 1000)
         self.opacity_spin = ScrubDoubleSpinBox(normal_delta_per_px=0.01, fine_delta_per_px=0.002)
         self.opacity_spin.setRange(0.2, 1.0)
         self.opacity_spin.setDecimals(2)
         self.opacity_spin.setSingleStep(0.05)
-        self.opacity_spin.valueChanged.connect(self._on_any_change)
+        self.opacity_spin.setToolTip("Arrastra para ajustar (Shift = precisión fina). Clic simple para escribir.")
+
+        def _sync_opacity_from_slider(val: int) -> None:
+            with QSignalBlocker(self.opacity_spin):
+                self.opacity_spin.setValue(val / 1000.0)
+            self._on_any_change()
+
+        def _sync_opacity_from_spin(val: float) -> None:
+            with QSignalBlocker(self.opacity_slider):
+                self.opacity_slider.setValue(round(val * 1000))
+            self._on_any_change()
+
+        self.opacity_slider.valueChanged.connect(_sync_opacity_from_slider)
+        self.opacity_spin.valueChanged.connect(_sync_opacity_from_spin)
         self.opacity_spin.value_scrubbed.connect(lambda _: self._on_any_change())
-
-        self.lbl_pos = QLabel("Posición:")
-        self.lbl_monitor = QLabel("Monitor:")
-        self.lbl_duration = QLabel("Duración (s):")
-        self.lbl_anim = QLabel("Animación:")
-        self.lbl_anim_speed = QLabel("Velocidad de Animación (0-1):")
-        self.lbl_opacity = QLabel("Opacidad global:")
-
-        self._bind_scrub_label(self.lbl_monitor, self.monitor_spin)
-        self._bind_scrub_label(self.lbl_duration, self.duration_spin)
-        self._bind_scrub_label(self.lbl_anim_speed, self.anim_speed_spin)
         self._bind_scrub_label(self.lbl_opacity, self.opacity_spin)
 
-        grid.addWidget(self.lbl_pos, 0, 0, Qt.AlignmentFlag.AlignTop)
-        grid.addWidget(pos_container, 0, 1)
-        grid.addWidget(self.lbl_monitor, 1, 0)
-        grid.addWidget(self.monitor_spin, 1, 1)
-        grid.addWidget(self.lbl_duration, 2, 0)
-        grid.addWidget(self.duration_spin, 2, 1)
-        grid.addWidget(self.lbl_anim, 3, 0)
-        grid.addWidget(self.anim_style_combo, 3, 1)
-        grid.addWidget(self.lbl_anim_speed, 4, 0)
-        grid.addWidget(self.anim_speed_spin, 4, 1)
-        grid.addWidget(self.lbl_opacity, 5, 0)
-        grid.addWidget(self.opacity_spin, 5, 1)
+        op_lay.addWidget(self.lbl_opacity)
+        op_lay.addWidget(self.opacity_slider, stretch=1)
+        op_lay.addWidget(self.opacity_spin)
+        layout.addWidget(op_card)
 
-        layout.addWidget(self.grp_appearance)
         layout.addStretch(1)
         return w
 
@@ -2609,11 +2772,32 @@ class SettingsWindow(QWidget):
                     else:
                         sec.header_btn.setText(f"{'▾' if sec.is_expanded() else '▸'}  {text}")
 
-        self.grp_appearance.setTitle(self._tr("tabs.appearance", "Apariencia", "Appearance"))
+        if getattr(self, "sec_key_layout", None) is not None:
+            self.sec_key_layout.set_title(
+                self._tr("appearance.key_layout", "Layout del Teclado", "Keyboard Layout")
+            )
+        if getattr(self, "sec_mouse_layout", None) is not None:
+            self.sec_mouse_layout.set_title(
+                self._tr("appearance.mouse_layout", "Layout del Ratón", "Mouse Layout")
+            )
+        if getattr(self, "monitor_combo", None) is not None and self.monitor_combo.count() > 0:
+            self.monitor_combo.setItemText(
+                0,
+                self._tr("appearance.monitor_all", "0 — Todos los monitores", "0 — All monitors"),
+            )
         self.lbl_pos.setText(self._tr("appearance.position", "Posición:", "Position:"))
-        self.pick_pos_btn.setText(
-            self._tr("appearance.pick_position", "Arrastrar cuadro en pantalla...", "Drag box on screen...")
+        pick_label = self._tr(
+            "appearance.pick_position",
+            "Arrastrar cuadro en pantalla...",
+            "Drag box on screen...",
         )
+        # Fuerza 2 líneas equilibradas si la traducción no trae '\n'
+        if "\n" not in pick_label and " " in pick_label:
+            words = pick_label.split()
+            mid = max(1, len(words) // 2)
+            pick_label = " ".join(words[:mid]) + "\n" + " ".join(words[mid:])
+        self.pick_pos_btn.setText(pick_label)
+        
         self.lbl_monitor.setText(self._tr("appearance.monitor", "Monitor:", "Monitor:"))
         self.lbl_duration.setText(self._tr("appearance.duration", "Duración (s):", "Duration (s):"))
         self.lbl_anim.setText(self._tr("appearance.animation", "Animación:", "Animation:"))
@@ -2881,12 +3065,34 @@ class SettingsWindow(QWidget):
 
             self.pos_x_spin.setValue(int(app_cfg.get("x", 30)))
             self.pos_y_spin.setValue(int(app_cfg.get("y", 900)))
-            self.monitor_spin.setValue(int(app_cfg.get("monitor_index", 0)))
+
+            monitor_val = int(app_cfg.get("monitor_index", 0) or 0)
+            m_idx = self.monitor_combo.findData(monitor_val)
+            self.monitor_combo.setCurrentIndex(m_idx if m_idx >= 0 else 0)
+            with QSignalBlocker(self.monitor_spin):
+                self.monitor_spin.setValue(monitor_val)
+
             self.duration_spin.setValue(float(app_cfg.get("duration_sec", 2.0)))
             a_idx = self.anim_style_combo.findData(app_cfg.get("animation_style", "fade"))
             self.anim_style_combo.setCurrentIndex(max(0, a_idx))
-            self.anim_speed_spin.setValue(float(app_cfg.get("animation_speed", 0.25)))
-            self.opacity_spin.setValue(float(app_cfg.get("global_opacity", 1.0)))
+
+            speed_val = max(0.0, min(1.0, float(app_cfg.get("animation_speed", 0.25))))
+            with QSignalBlocker(self.anim_speed_slider), QSignalBlocker(self.anim_speed_spin):
+                self.anim_speed_slider.setValue(round(speed_val * 1000))
+                self.anim_speed_spin.setValue(speed_val)
+
+            opacity_val = max(0.2, min(1.0, float(app_cfg.get("global_opacity", 1.0))))
+            with QSignalBlocker(self.opacity_slider), QSignalBlocker(self.opacity_spin):
+                self.opacity_slider.setValue(round(opacity_val * 1000))
+                self.opacity_spin.setValue(opacity_val)
+
+            shape_key = str(app_cfg.get("mouse_layout_shape", "circle"))
+            sh_idx = self.mouse_shape_combo.findData(shape_key)
+            self.mouse_shape_combo.setCurrentIndex(max(0, sh_idx))
+
+            variant_key = str(app_cfg.get("mouse_layout_variant", "none"))
+            var_idx = self.mouse_variant_combo.findData(variant_key)
+            self.mouse_variant_combo.setCurrentIndex(max(0, var_idx))
 
             key_style = str(kb.get("key_style", "simple"))
             if self.key_style_strip is not None:
@@ -2968,6 +3174,8 @@ class SettingsWindow(QWidget):
             if isinstance(accordions_cfg, dict):
                 if hasattr(self, "general_accordions") and self.general_accordions is not None:
                     self.general_accordions.apply_states(accordions_cfg)
+                if hasattr(self, "appearance_accordions") and self.appearance_accordions is not None:
+                    self.appearance_accordions.apply_states(accordions_cfg)
                 if hasattr(self, "keyboard_accordions") and self.keyboard_accordions is not None:
                     self.keyboard_accordions.apply_states(accordions_cfg)
 
@@ -3171,7 +3379,7 @@ class SettingsWindow(QWidget):
             mon_rect = (
                 overlay._target_screen_geometry()
                 if hasattr(overlay, "_target_screen_geometry")
-                else self._target_screen_geometry(int(self.monitor_spin.value()))
+                else self._target_screen_geometry(int(self.monitor_combo.currentData() or 0))
             )
             if str(self.history_orient_combo.currentData() or "vertical").lower() == "horizontal":
                 base_x = overlay.x() + margin
@@ -3260,13 +3468,20 @@ class SettingsWindow(QWidget):
             or "mazhuka_studio"
         )
 
+        mon_data = self.monitor_combo.currentData()
+        monitor_val = int(mon_data) if mon_data is not None else 0
+        with QSignalBlocker(self.monitor_spin):
+            self.monitor_spin.setValue(monitor_val)
+
         app_cfg["x"] = int(self.pos_x_spin.value())
         app_cfg["y"] = int(self.pos_y_spin.value())
-        app_cfg["monitor_index"] = int(self.monitor_spin.value())
+        app_cfg["monitor_index"] = monitor_val
         app_cfg["duration_sec"] = float(self.duration_spin.value())
         app_cfg["animation_style"] = self.anim_style_combo.currentData() or "fade"
         app_cfg["animation_speed"] = float(self.anim_speed_spin.value())
         app_cfg["global_opacity"] = float(self.opacity_spin.value())
+        app_cfg["mouse_layout_shape"] = self.mouse_shape_combo.currentData() or "circle"
+        app_cfg["mouse_layout_variant"] = self.mouse_variant_combo.currentData() or "none"
 
         if self.key_style_strip is not None:
             kb["key_style"] = self.key_style_strip.current_key()
