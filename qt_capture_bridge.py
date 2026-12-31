@@ -347,6 +347,12 @@ class QtCaptureBridge(QObject):
         if detected:
             self.keyboard_layout = detected
 
+    def _mouse_events_enabled(self) -> bool:
+        mouse_cfg = self.config.get("mouse", {})
+        if not isinstance(mouse_cfg, dict):
+            return True
+        return bool(mouse_cfg.get("mouse_events_enabled", True))
+
     def _mod_order(self) -> List[str]:
         return ["Ctrl", "Shift", "Alt", "AltGr", "Win", "Fn"]
 
@@ -597,7 +603,7 @@ class QtCaptureBridge(QObject):
             dist = math.hypot(pos[0] - self.mouse_down_pos[0], pos[1] - self.mouse_down_pos[1])
             if dist >= 6.0:
                 self.is_dragging = True
-                if not self.drag_emitted_for_gesture:
+                if not self.drag_emitted_for_gesture and self._mouse_events_enabled():
                     self.drag_emitted_for_gesture = True
                     mods = self._get_effective_modifiers()
                     prefix = " + ".join(mods)
@@ -632,25 +638,26 @@ class QtCaptureBridge(QObject):
             self.is_dragging = False
             self.drag_emitted_for_gesture = False
 
-            btn_meta = {
-                "left": (self.i18n.t("keys.left_click"), "Left", "◧"),
-                "right": (self.i18n.t("keys.right_click"), "Right", "◨"),
-                "middle": (self.i18n.t("keys.middle_click"), "Middle", "◉"),
-            }
-            full_btn, short_btn, btn_icon = btn_meta.get(btn_name, ("Click", "Click", "🖱"))
-            mods = self._get_effective_modifiers()
-            prefix = " + ".join(mods)
+            if self._mouse_events_enabled():
+                btn_meta = {
+                    "left": (self.i18n.t("keys.left_click"), "Left", "◧"),
+                    "right": (self.i18n.t("keys.right_click"), "Right", "◨"),
+                    "middle": (self.i18n.t("keys.middle_click"), "Middle", "◉"),
+                }
+                full_btn, short_btn, btn_icon = btn_meta.get(btn_name, ("Click", "Click", "🖱"))
+                mods = self._get_effective_modifiers()
+                prefix = " + ".join(mods)
 
-            ev = VisualEvent(
-                kind="mouse_click",
-                label_full=f"{prefix} + {full_btn}" if prefix else full_btn,
-                label_contracted=f"{prefix} + {short_btn}" if prefix else short_btn,
-                icon=btn_icon,
-                modifiers=mods,
-                pos=pos,
-                button=btn_name,
-            )
-            self.key_or_action_event.emit(self.aggregator.process(ev))
+                ev = VisualEvent(
+                    kind="mouse_click",
+                    label_full=f"{prefix} + {full_btn}" if prefix else full_btn,
+                    label_contracted=f"{prefix} + {short_btn}" if prefix else short_btn,
+                    icon=btn_icon,
+                    modifiers=mods,
+                    pos=pos,
+                    button=btn_name,
+                )
+                self.key_or_action_event.emit(self.aggregator.process(ev))
         else:
             self.mouse_down_pos = None
             self.mouse_down_button = None
@@ -672,16 +679,17 @@ class QtCaptureBridge(QObject):
         icon = "↑" if direction == "up" else "↓"
         label = f"Scroll {icon}"
 
-        ev = VisualEvent(
-            kind="mouse_scroll",
-            label_full=label,
-            label_contracted=label,
-            icon=icon,
-            modifiers=self._get_effective_modifiers(),
-            pos=pos,
-            scroll_dir=direction,
-        )
-        self.key_or_action_event.emit(self.aggregator.process(ev))
+        if self._mouse_events_enabled():
+            ev = VisualEvent(
+                kind="mouse_scroll",
+                label_full=label,
+                label_contracted=label,
+                icon=icon,
+                modifiers=self._get_effective_modifiers(),
+                pos=pos,
+                scroll_dir=direction,
+            )
+            self.key_or_action_event.emit(self.aggregator.process(ev))
         self.cursor_event.emit(pos, self.mouse_down_button, self.mouse_down_button is not None, direction, self.is_dragging)
 
     def start(self) -> None:

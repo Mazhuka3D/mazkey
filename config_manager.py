@@ -102,7 +102,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
     },
     "mouse": {
+        "mouse_events_enabled": True,
         "cursor_highlight": {
+            "enabled": True,
             "show_clicks": True,
             "radius": 45,
             "color": [249, 216, 1, 220],
@@ -268,10 +270,13 @@ def _clamp_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         mouse_cfg = copy.deepcopy(DEFAULT_CONFIG["mouse"])
         cfg["mouse"] = mouse_cfg
 
+    mouse_cfg["mouse_events_enabled"] = bool(mouse_cfg.get("mouse_events_enabled", True))
+
     ch_cfg = mouse_cfg.setdefault("cursor_highlight", copy.deepcopy(DEFAULT_CONFIG["mouse"]["cursor_highlight"]))
     if not isinstance(ch_cfg, dict):
         ch_cfg = copy.deepcopy(DEFAULT_CONFIG["mouse"]["cursor_highlight"])
         mouse_cfg["cursor_highlight"] = ch_cfg
+    ch_cfg["enabled"] = bool(ch_cfg.get("enabled", True))
     ch_cfg["radius"] = max(8, min(120, _safe_int(ch_cfg.get("radius", 45), 45)))
     raw_transp = _safe_float(ch_cfg.get("transparency", 0.78), 0.78)
     ch_cfg["transparency"] = max(0.0, min(1.0, raw_transp))

@@ -23,6 +23,7 @@ MOUSE_SHAPES: List[str] = [
     "square_0",
     "square_45",
     "rounded_square",
+    "rounded_diamond",
 ]
 
 MOUSE_VARIANTS: List[str] = [
@@ -31,6 +32,7 @@ MOUSE_VARIANTS: List[str] = [
     "alpha_ring",
     "inner_gradient",
     "outer_gradient",
+    "dual_gradient",
     "alpha_fill",
 ]
 
@@ -126,6 +128,39 @@ def build_shape_path(
         rect = QRectF(center.x() - side / 2.0, center.y() - side / 2.0, side, side)
         r_corner = max(2.0, min(side * 0.45, side * corner_radius_ratio))
         path.addRoundedRect(rect, r_corner, r_corner)
+        return path
+
+    if resolved == "rounded_diamond":
+        half = radius * 1.28
+        top = QPointF(center.x(), center.y() - half)
+        right = QPointF(center.x() + half, center.y())
+        bottom = QPointF(center.x(), center.y() + half)
+        left = QPointF(center.x() - half, center.y())
+
+        # Esquinas romas mediante control suave hacia el centro
+        inset = 0.16
+        def _lerp(a: QPointF, b: QPointF, t: float) -> QPointF:
+            return QPointF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t)
+
+        p_top_r = _lerp(top, right, inset)
+        p_right_t = _lerp(right, top, inset)
+        p_right_b = _lerp(right, bottom, inset)
+        p_bottom_r = _lerp(bottom, right, inset)
+        p_bottom_l = _lerp(bottom, left, inset)
+        p_left_b = _lerp(left, bottom, inset)
+        p_left_t = _lerp(left, top, inset)
+        p_top_l = _lerp(top, left, inset)
+
+        path.moveTo(p_top_r)
+        path.lineTo(p_right_t)
+        path.quadTo(right, p_right_b)
+        path.lineTo(p_bottom_r)
+        path.quadTo(bottom, p_bottom_l)
+        path.lineTo(p_left_b)
+        path.quadTo(left, p_left_t)
+        path.lineTo(p_top_l)
+        path.quadTo(top, p_top_r)
+        path.closeSubpath()
         return path
 
     rect = QRectF(center.x() - radius, center.y() - radius, radius * 2.0, radius * 2.0)
@@ -259,19 +294,19 @@ def build_button_segments(
         "right": 7.0 if active_button == "right" else 4.0,
     }
 
-    if resolved == "square_45":
-        # Vértice superior en 0.0 (middle), caras superiores izquierda/derecha (left/right)
+    if resolved in ("square_45", "rounded_diamond"):
+        # Desplazado a la derecha (~+0.12 a +0.14): vértice superior en 'middle'
         ranges = {
-            "left": (0.83, 0.955),
-            "middle": (0.975, 0.025),
-            "right": (0.045, 0.17),
+            "left": (0.80, 0.89),
+            "middle": (0.92, 0.01),
+            "right": (0.04, 0.13),
         }
     else:
-        # square_0 / rounded_square: cara superior centrada (middle) y esquinas superiores
+        # square_0 / rounded_square: desplazado ligeramente a la izquierda (~-0.04 a -0.05)
         ranges = {
-            "left": (0.69, 0.785),
-            "middle": (0.815, 0.885),
-            "right": (0.915, 0.01),
+            "left": (0.99, 0.09),
+            "middle": (0.12, 0.22),
+            "right": (0.25, 0.35),
         }
 
     segments: Dict[str, QPainterPath] = {}
@@ -295,19 +330,22 @@ def compute_drag_ring_indicator(
     """Calcula posición exterior sobre el perímetro y ángulo (rad) para la flecha de arrastre."""
     resolved = resolve_mouse_shape(shape)
     angle = math.atan2(dy, dx) if (abs(dx) + abs(dy)) > 0.01 else 0.0
+    ux, uy = math.cos(angle), math.sin(angle)
     outward = max(10.0, radius * 0.36)
 
     if resolved == "circle":
-        pos = QPointF(
-            center.x() + math.cos(angle) * (radius + outward),
-            center.y() + math.sin(angle) * (radius + outward),
-        )
-        return pos, angle
+        dist = radius + outward
+    elif resolved in ("square_0", "rounded_square"):
+        half = radius * 0.95
+        denom = max(abs(ux), abs(uy), 1e-6)
+        dist = (half / denom) + outward
+    else:
+        # square_45 / rounded_diamond: |x| + |y| = half_diag
+        half_diag = radius * 1.32
+        denom = max(abs(ux) + abs(uy), 1e-6)
+        dist = (half_diag / denom) + outward
 
-    path = build_shape_path(center, radius + outward, shape=resolved)
-    norm_angle = (angle + 2.0 * math.pi) % (2.0 * math.pi)
-    pct = norm_angle / (2.0 * math.pi)
-    return path.pointAtPercent(pct), angle
+    return QPointF(center.x() + ux * dist, center.y() + uy * dist), angle
 
 
 def build_mouse_brush(
