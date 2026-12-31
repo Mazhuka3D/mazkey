@@ -149,6 +149,11 @@ def main() -> int:
         mouse_cfg,
         global_opacity=float(appearance_cfg.get("global_opacity", 1.0)),
     )
+    cursor_overlay.update_config(
+        mouse_cfg,
+        global_opacity=float(appearance_cfg.get("global_opacity", 1.0)),
+        appearance_cfg=appearance_cfg,
+    )
 
     # Ventana de configuración (oculta al inicio)
     settings_win = SettingsWindow(cfg_mgr, i18n)
@@ -189,6 +194,7 @@ def main() -> int:
             upd_mouse,
             global_opacity=float(upd_app.get("global_opacity", 1.0)),
             preview_idle=getattr(settings_win, "_adjusting_cursor_transparency", False),
+            appearance_cfg=upd_app,
         )
         bridge.update_config(updated_cfg)
 
@@ -223,6 +229,7 @@ def main() -> int:
         if state["paused"]:
             cursor_overlay.hide()
             return
+
         if getattr(settings_win, "_adjusting_cursor_transparency", False):
             cursor_overlay.on_mouse_event(
                 pos,
@@ -357,16 +364,6 @@ def main() -> int:
         return 0
     finally:
         _cleanup_and_quit()
-
-    bridge.start()
-    try:
-        return app.exec()
-    except KeyboardInterrupt:
-        _cleanup_and_quit()
-        return 0
-    finally:
-        _cleanup_and_quit()
-
 
 if __name__ == "__main__":
     sys.exit(main())

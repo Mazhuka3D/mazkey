@@ -1,11 +1,12 @@
 """Ventana de configuración de MazKey v2 (sin marco, temas, traducciones y previsualización)."""
 
 import sys
+import math
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSignalBlocker, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QGuiApplication
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QGuiApplication, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -146,6 +147,7 @@ def _detect_system_dark() -> bool:
             return True
     return True
 
+
 def _ensure_spin_arrow_svgs(color_hex: str) -> tuple[str, str]:
     """Crea (o actualiza) dos SVG limpios de flecha arriba/abajo para QSpinBox."""
     import os
@@ -171,6 +173,7 @@ def _ensure_spin_arrow_svgs(color_hex: str) -> tuple[str, str]:
 
     return up_path.replace("\\", "/"), down_path.replace("\\", "/")
 
+
 # ---------------- Controles numéricos con arrastre ----------------
 class ScrubSpinBox(QSpinBox):
     """Permite arrastrar en cualquier punto del cuadro (Shift = precisión fina) y editar al clic simple."""
@@ -190,6 +193,8 @@ class ScrubSpinBox(QSpinBox):
         if self.lineEdit():
             self.lineEdit().setCursor(Qt.CursorShape.SizeHorCursor)
             self.lineEdit().installEventFilter(self)
+        self._saved_keep_indicator: Optional[bool] = None
+
 
     def mouseMoveEvent(self, event) -> None:
         if self.lineEdit() and self.lineEdit().geometry().contains(event.position().toPoint()):
@@ -564,41 +569,23 @@ class GradientDirectionButton(QPushButton):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-            rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-            radius = 6.0
-            path = QPainterPath()
-            path.addRoundedRect(rect, radius, radius)
-
+            rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
             start, end = self._endpoints(rect)
+
             grad = QLinearGradient(start, end)
+            base_col = QColor(self._accent_hex)
+            if not base_col.isValid():
+                base_col = QColor("#F9D801")
+            c_start = QColor(base_col)
+            c_start.setAlpha(235 if self.isChecked() else 145)
+            c_end = QColor(15, 23, 42, 220) if self._dark else QColor(226, 232, 240, 230)
+            grad.setColorAt(0.0, c_start)
+            grad.setColorAt(1.0, c_end)
 
-            accent = QColor(self._accent_hex)
-            if not accent.isValid():
-                accent = QColor("#F9D801")
-            accent_soft = QColor(accent)
-            accent_soft.setAlpha(205 if self._dark else 185)
-
-            if self._dark:
-                base_start = QColor(24, 27, 34, 255)
-                base_end = QColor(58, 63, 76, 255)
-            else:
-                base_start = QColor(236, 239, 244, 255)
-                base_end = QColor(203, 213, 225, 255)
-
-            grad.setColorAt(0.0, base_start)
-            grad.setColorAt(0.55, accent_soft)
-            grad.setColorAt(1.0, base_end)
-
-            painter.fillPath(path, grad)
-
-            if self.isChecked():
-                pen = QPen(accent, 2.0)
-            else:
-                border_col = QColor(148, 163, 184, 140) if self._dark else QColor(100, 116, 139, 150)
-                pen = QPen(border_col, 1.0)
-            painter.setPen(pen)
-            painter.drawPath(path)
+            painter.setBrush(grad)
+            border_col = QColor(base_col) if self.isChecked() else QColor(148, 163, 184, 130)
+            painter.setPen(QPen(border_col, 1.8 if self.isChecked() else 1.0))
+            painter.drawRoundedRect(rect, 6.0, 6.0)
         finally:
             painter.end()
 
@@ -887,6 +874,239 @@ class MazKeyLogoWidget(QWidget):
 
 
 # ---------------- Ventana principal de configuración ----------------
+class MouseIndicatorPreview(QWidget):
+    """Vista previa en vivo del layout de ratón, botones, rueda y arrastre."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setMinimumSize(175, 165)
+        self.setMaximumHeight(205)
+        self._shape: str = "circle"
+        self._variant: str = "none"
+        self._ring_color = QColor(56, 189, 248, 220)
+        self._colors: Dict[str, QColor] = {
+            "left": QColor(239, 68, 68, 245),
+            "middle": QColor(249, 115, 22, 245),
+            "right": QColor(14, 165, 233, 245),
+            "wheel": QColor(132, 204, 22, 245),
+            "drag": QColor(244, 114, 182, 245),
+        }
+
+    def set_state(
+        self,
+        *,
+        shape: Optional[str] = None,
+        variant: Optional[str] = None,
+        ring_color: Optional[QColor] = None,
+        colors: Optional[Dict[str, QColor]] = None,
+    ) -> None:
+        if shape:
+            self._shape = shape
+        if variant:
+            self._variant = variant
+        if ring_color is not None:
+            self._ring_color = QColor(ring_color)
+        if colors:
+            for k, v in colors.items():
+                self._colors[k] = QColor(v)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        _ = event
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            rect = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+            painter.setPen(QPen(QColor(148, 163, 184, 110), 1.0))
+            painter.setBrush(QColor(15, 23, 42, 48))
+            painter.drawRoundedRect(rect, 9, 9)
+
+            center = rect.center()
+            radius = min(rect.width(), rect.height()) * 0.27
+
+            try:
+                from render.mouse_layouts import build_shape_path, compute_drag_ring_indicator
+                path = build_shape_path(center, radius, shape=self._shape)
+            except Exception:
+                path = QPainterPath()
+                path.addEllipse(center, radius, radius)
+                compute_drag_ring_indicator = None
+
+            if self._variant == "alpha_fill":
+                fill = QColor(self._ring_color)
+                fill.setAlpha(max(28, int(self._ring_color.alpha() * 0.25)))
+                painter.setBrush(fill)
+            else:
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(self._ring_color, 2.5))
+            painter.drawPath(path)
+
+            # Botones centrados en la parte superior (12 en punto)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            shape = self._shape
+
+            if shape == "circle":
+                out_r = radius + 3.0
+                arc_rect = QRectF(center.x() - out_r, center.y() - out_r, out_r * 2.0, out_r * 2.0)
+                arc_specs = (
+                    ("left", 122, 26, 6.0),
+                    ("middle", 78, 24, 5.0),
+                    ("right", 32, 26, 6.0),
+                )
+                for key, start_deg, span_deg, width in arc_specs:
+                    pen = QPen(
+                        self._colors.get(key, self._ring_color),
+                        width,
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                    )
+                    painter.setPen(pen)
+                    painter.drawArc(arc_rect, start_deg * 16, span_deg * 16)
+            else:
+                offset_px = 6.5 if shape == "rounded_square" else 8.0
+                try:
+                    outer_path = build_shape_path(center, radius + offset_px, shape=shape)
+                except Exception:
+                    outer_path = path
+
+                if outer_path.length() > 0:
+                    samples = 240
+                    pts = [outer_path.pointAtPercent(i / samples) for i in range(samples)]
+
+                    def _draw_strip(points: list[QPointF], key: str, width: float) -> None:
+                        if len(points) < 2:
+                            return
+                        sub = QPainterPath(points[0])
+                        for pt in points[1:]:
+                            sub.lineTo(pt)
+                        pen = QPen(
+                            self._colors.get(key, self._ring_color),
+                            width,
+                            Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap,
+                        )
+                        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                        painter.setPen(pen)
+                        painter.drawPath(sub)
+
+                    if shape == "rounded_square":
+                        top_pts = [p for p in pts if p.y() <= center.y() - radius * 0.15]
+                        mid_half = radius * 0.34
+                        gap_x = radius * 0.14
+                        side_max_x = radius * 1.05
+
+                        mid_pts = sorted(
+                            (p for p in top_pts if abs(p.x() - center.x()) <= mid_half),
+                            key=lambda p: p.x(),
+                        )
+                        left_pts = sorted(
+                            (
+                                p
+                                for p in top_pts
+                                if -(side_max_x) <= (p.x() - center.x()) <= -(mid_half + gap_x)
+                            ),
+                            key=lambda p: p.y(),
+                        )
+                        right_pts = sorted(
+                            (
+                                p
+                                for p in top_pts
+                                if (mid_half + gap_x) <= (p.x() - center.x()) <= side_max_x
+                            ),
+                            key=lambda p: p.y(),
+                        )
+
+                        _draw_strip(left_pts, "left", 5.5)
+                        _draw_strip(mid_pts, "middle", 5.0)
+                        _draw_strip(right_pts, "right", 5.5)
+                    else:
+                        def _signed_angle_from_top(p: QPointF) -> float:
+                            deg = math.degrees(math.atan2(p.y() - center.y(), p.x() - center.x()))
+                            delta = (deg + 90.0 + 180.0) % 360.0 - 180.0
+                            return delta
+
+                        mid_half_deg = 22.0
+                        gap_deg = 7.0
+                        side_deg = 32.0
+
+                        mid_pts = sorted(
+                            (p for p in pts if abs(_signed_angle_from_top(p)) <= mid_half_deg),
+                            key=_signed_angle_from_top,
+                        )
+                        left_pts = sorted(
+                            (
+                                p
+                                for p in pts
+                                if -(mid_half_deg + gap_deg + side_deg)
+                                <= _signed_angle_from_top(p)
+                                <= -(mid_half_deg + gap_deg)
+                            ),
+                            key=_signed_angle_from_top,
+                        )
+                        right_pts = sorted(
+                            (
+                                p
+                                for p in pts
+                                if (mid_half_deg + gap_deg)
+                                <= _signed_angle_from_top(p)
+                                <= (mid_half_deg + gap_deg + side_deg)
+                            ),
+                            key=_signed_angle_from_top,
+                        )
+
+                        _draw_strip(left_pts, "left", 5.5)
+                        _draw_strip(mid_pts, "middle", 5.0)
+                        _draw_strip(right_pts, "right", 5.5)
+
+            # Rueda dentro de la forma con flecha hacia arriba
+            wheel_col = self._colors.get("wheel", QColor(132, 204, 22, 245))
+            tip = QPointF(center.x(), center.y() - radius * 0.56)
+            tail = QPointF(center.x(), center.y() - radius * 0.14)
+            painter.setPen(
+                QPen(wheel_col, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            )
+            painter.setBrush(wheel_col)
+            painter.drawLine(tail, tip)
+            painter.drawPolygon(
+                QPolygonF([
+                    tip,
+                    QPointF(tip.x() - 4.5, tip.y() + 6.0),
+                    QPointF(tip.x() + 4.5, tip.y() + 6.0),
+                ])
+            )
+
+            # Arrastre separado hacia fuera con flecha direccional
+            drag_col = self._colors.get("drag", QColor(244, 114, 182, 245))
+            dx, dy = 0.72, 0.69
+            if compute_drag_ring_indicator is not None:
+                drag_pos, angle = compute_drag_ring_indicator(center, radius, self._shape, dx, dy)
+                ux = math.cos(angle)
+                uy = math.sin(angle)
+                drag_pos = QPointF(drag_pos.x() + ux * 6.0, drag_pos.y() + uy * 6.0)
+            else:
+                angle = math.atan2(dy, dx)
+                drag_pos = QPointF(
+                    center.x() + math.cos(angle) * (radius + 14.0),
+                    center.y() + math.sin(angle) * (radius + 14.0),
+                )
+            painter.save()
+            painter.translate(drag_pos)
+            painter.rotate(math.degrees(angle))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(drag_col)
+            painter.drawPolygon(
+                QPolygonF([
+                    QPointF(9.5, 0.0),
+                    QPointF(-4.5, -4.8),
+                    QPointF(-2.0, 0.0),
+                    QPointF(-4.5, 4.8),
+                ])
+            )
+            painter.restore()
+        finally:
+            painter.end()
+
+
 class SettingsWindow(QWidget):
     """Ventana sin marco con transparencia ~88%, barra vertical de iconos y controles opacos."""
 
@@ -1578,8 +1798,11 @@ class SettingsWindow(QWidget):
         if hasattr(self, "keyboard_accordions") and self.keyboard_accordions is not None and v2_palette is not None:
             self.keyboard_accordions.apply_palette(v2_palette)
 
+        if hasattr(self, "mouse_accordions") and self.mouse_accordions is not None and v2_palette is not None:
+            self.mouse_accordions.apply_palette(v2_palette)
+
         if v2_palette is not None:
-            for sec_name in ("sec_key_layout", "sec_mouse_layout"):
+            for sec_name in ("sec_key_layout", "sec_mouse_layout", "sec_cursor_highlight", "sec_button_indicator"):
                 sec = getattr(self, sec_name, None)
                 if sec is not None and hasattr(sec, "apply_palette"):
                     sec.apply_palette(v2_palette)
@@ -1636,6 +1859,7 @@ class SettingsWindow(QWidget):
                 lbl.setFrameShape(QFrame.Shape.NoFrame)
 
         self._configure_opaque_combos(popup_bg, popup_fg, sel_bg, sel_fg)
+        self._sync_mouse_preview()
         self.update()
 
     def _wrap_scroll(self, widget: QWidget) -> QScrollArea:
@@ -1985,9 +2209,10 @@ class SettingsWindow(QWidget):
         self.mouse_shape_combo.currentIndexChanged.connect(self._on_any_change)
 
         self.mouse_variant_combo = QComboBox()
-        self.mouse_variant_combo.addItem("Por defecto (sin degradado)", "none")
-        self.mouse_variant_combo.addItem("Degradado interior leve", "inner_gradient")
-        self.mouse_variant_combo.addItem("Degradado exterior leve", "outer_gradient")
+        self.mouse_variant_combo.addItem("Sin degradado", "none")
+        self.mouse_variant_combo.addItem("Degradado interior", "inner_gradient")
+        self.mouse_variant_combo.addItem("Degradado exterior", "outer_gradient")
+        self.mouse_variant_combo.addItem("Degradado dual", "dual_gradient")
         self.mouse_variant_combo.addItem("Relleno", "alpha_fill")
         self.mouse_variant_combo.currentIndexChanged.connect(self._on_any_change)
 
@@ -2361,7 +2586,6 @@ class SettingsWindow(QWidget):
         self.sec_colors_borders.add_widget(bg_frame)
 
         # Acordeón 4: Texto y Diseño
-
         self.sec_text_layout = AccordionSection(
             "keyboard.text_layout",
             self._tr("keyboard.text_layout", "Texto y Diseño", "Text & Layout"),
@@ -2446,22 +2670,92 @@ class SettingsWindow(QWidget):
     def _build_mouse_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
-        self.cur_grp = QGroupBox("Resaltar Cursor")
-        cur_grid = QGridLayout(self.cur_grp)
+        # Opción independiente: solo controla si se muestran teclas con eventos del ratón en el overlay
+        events_enabled_init = bool(self.cfg_mgr.config.get("mouse", {}).get("mouse_events_enabled", True))
+        events_card = QFrame(w)
+        events_card.setProperty("groupCard", True)
+        events_lay = QHBoxLayout(events_card)
+        events_lay.setContentsMargins(10, 8, 10, 8)
+        events_lay.setSpacing(8)
+        self.lbl_mouse_events = QLabel(
+            self._tr(
+                "mouse.mouse_events_enabled",
+                "Mostrar teclas con eventos del ratón",
+                "Show mouse event keys",
+            ),
+            events_card,
+        )
+        self.lbl_mouse_events.setProperty("optionLabel", True)
+        self.mouse_events_chk = self._create_switch_widget(checked=events_enabled_init, parent=events_card)
+        self.mouse_events_chk.toggled.connect(self._on_any_change)
+        events_lay.addWidget(self.lbl_mouse_events)
+        events_lay.addStretch(1)
+        events_lay.addWidget(self.mouse_events_chk)
+        layout.addWidget(events_card)
 
-        self.show_clicks_chk = self._create_toggle_row("Mostrar los clics", parent=self.cur_grp)
+        self.mouse_accordions = AccordionGroup(exclusive=True, parent=w)
+
+        # 1) Opciones del aro (con interruptor ON/OFF en cabecera)
+        ch_enabled_init = bool(
+            self.cfg_mgr.config.get("mouse", {}).get("cursor_highlight", {}).get("enabled", True)
+        )
+        self.sec_cursor_highlight = AccordionSection(
+            "mouse.cursor_highlight",
+            self._tr("mouse.ring_options", "Opciones del aro", "Ring options"),
+            expanded=True,
+            enabled_by_toggle=ch_enabled_init,
+            palette=self._active_palette,
+        )
+        ch_tooltip = self._tr(
+            "mouse.cursor_highlight_tooltip",
+            "Activa o desactiva el resaltado visual alrededor del cursor.",
+            "Enable or disable cursor highlight around the pointer.",
+        )
+        self.cursor_highlight_enabled_chk = self._create_switch_widget(
+            checked=ch_enabled_init,
+            tooltip=ch_tooltip,
+            parent=self.sec_cursor_highlight.header_frame,
+        )
+        self.cursor_highlight_enabled_chk.toggled.connect(self._on_cursor_highlight_toggled)
+        self.sec_cursor_highlight.set_header_widget(self.cursor_highlight_enabled_chk)
+
+        cur_card = QFrame(self.sec_cursor_highlight.body_frame)
+        cur_card.setProperty("groupCard", True)
+        cur_grid = QGridLayout(cur_card)
+        cur_grid.setContentsMargins(10, 8, 10, 8)
+        cur_grid.setSpacing(8)
+
+        self.show_clicks_chk = self._create_switch_widget(checked=True, parent=cur_card)
         self.show_clicks_chk.toggled.connect(self._on_any_change)
+        self.lbl_show_clicks = QLabel("Animación con clics", cur_card)
+        self.lbl_show_clicks.setProperty("optionLabel", True)
+        show_clicks_row = QHBoxLayout()
+        show_clicks_row.setContentsMargins(0, 0, 0, 0)
+        show_clicks_row.setSpacing(6)
+        show_clicks_row.addWidget(self.show_clicks_chk)
+        show_clicks_row.addWidget(self.lbl_show_clicks)
+        show_clicks_row.addStretch(1)
 
-        self.always_visible_chk = self._create_toggle_row("Siempre resaltado", parent=self.cur_grp)
+        self.always_visible_chk = self._create_switch_widget(checked=False, parent=cur_card)
         self.always_visible_chk.toggled.connect(self._on_any_change)
+        self.lbl_always_visible = QLabel("Siempre resaltado", cur_card)
+        self.lbl_always_visible.setProperty("optionLabel", True)
+        always_vis_row = QHBoxLayout()
+        always_vis_row.setContentsMargins(0, 0, 0, 0)
+        always_vis_row.setSpacing(6)
+        always_vis_row.addWidget(self.always_visible_chk)
+        always_vis_row.addWidget(self.lbl_always_visible)
+        always_vis_row.addStretch(1)
 
         self.cursor_radius_spin = ScrubSpinBox()
         self.cursor_radius_spin.setRange(8, 120)
         self.cursor_radius_spin.valueChanged.connect(self._on_any_change)
         self.cursor_radius_spin.value_scrubbed.connect(lambda _: self._on_any_change())
 
-        self.cursor_color_btn = ColorButton([56, 189, 248, 220])
+        self.cursor_color_btn = ColorButton([56, 189, 248, 220], cur_card)
         self.cursor_color_btn.color_changed.connect(lambda _: self._on_any_change())
 
         self._adjusting_cursor_transparency = False
@@ -2489,32 +2783,87 @@ class SettingsWindow(QWidget):
         self.lbl_cur_transparency = QLabel("Transparencia en reposo (0-1):")
         self._bind_scrub_label(self.lbl_cur_size, self.cursor_radius_spin)
 
-        cur_grid.addWidget(self.show_clicks_chk, 0, 0)
-        cur_grid.addWidget(self.always_visible_chk, 0, 1)
+        cur_grid.addLayout(show_clicks_row, 0, 0)
+        cur_grid.addLayout(always_vis_row, 0, 1)
         cur_grid.addWidget(self.lbl_cur_size, 1, 0)
         cur_grid.addWidget(self.cursor_radius_spin, 1, 1)
         cur_grid.addWidget(self.lbl_cur_color, 2, 0)
         cur_grid.addWidget(self.cursor_color_btn, 2, 1)
         cur_grid.addWidget(self.lbl_cur_transparency, 3, 0)
         cur_grid.addLayout(transp_box, 3, 1)
+        self.sec_cursor_highlight.add_widget(cur_card)
 
-        self.ind_grp = QGroupBox("Indicador de Botones, Rueda y Arrastre")
-        ind_grid = QGridLayout(self.ind_grp)
+        # 2) Indicador de Botones, Rueda y Arrastre
+        show_ind_initial = bool(
+            self.cfg_mgr.config.get("mouse", {}).get("button_indicator", {}).get("show_indicator", True)
+        )
+        self.sec_button_indicator = AccordionSection(
+            "mouse.button_indicator",
+            self._tr(
+                "mouse.button_indicator",
+                "Indicador de Botones, Rueda y Arrastre",
+                "Buttons, Wheel & Drag Indicator",
+            ),
+            expanded=show_ind_initial,
+            enabled_by_toggle=show_ind_initial,
+            palette=self._active_palette,
+        )
+        self.show_indicator_chk = self._create_switch_widget(
+            checked=show_ind_initial,
+            tooltip=self._tr(
+                "mouse.show_indicator_tooltip",
+                "Activa o desactiva los indicadores visuales de botones, rueda y arrastre.",
+                "Enable or disable visual indicators for buttons, wheel and drag.",
+            ),
+            parent=self.sec_button_indicator.header_frame,
+        )
+        self.show_indicator_chk.toggled.connect(self._on_show_indicator_toggled)
+        self.sec_button_indicator.set_header_widget(self.show_indicator_chk)
 
-        self.show_indicator_chk = self._create_toggle_row("Mostrar Indicador", parent=self.ind_grp)
-        self.show_indicator_chk.toggled.connect(self._on_any_change)
+        ind_card = QFrame(self.sec_button_indicator.body_frame)
+        ind_card.setProperty("groupCard", True)
+        ind_vlay = QVBoxLayout(ind_card)
+        ind_vlay.setContentsMargins(10, 8, 10, 8)
+        ind_vlay.setSpacing(8)
 
-        self.keep_indicator_chk = self._create_toggle_row("Mantener Indicador", parent=self.ind_grp)
+        flags_row = QHBoxLayout()
+        flags_row.setSpacing(12)
+        self.keep_indicator_chk = self._create_switch_widget(checked=False, parent=ind_card)
         self.keep_indicator_chk.toggled.connect(self._on_any_change)
+        self.lbl_keep_indicator = QLabel("Siempre resaltado", ind_card)
+        self.lbl_keep_indicator.setProperty("optionLabel", True)
+        flags_row.addWidget(self.keep_indicator_chk)
+        flags_row.addWidget(self.lbl_keep_indicator)
 
-        self.show_drag_chk = self._create_toggle_row("Arrastrar", parent=self.ind_grp)
+        self.show_drag_chk = self._create_switch_widget(checked=True, parent=ind_card)
         self.show_drag_chk.toggled.connect(self._on_any_change)
+        self.lbl_show_drag = QLabel("Mostrar acción de Arrastrar", ind_card)
+        self.lbl_show_drag.setProperty("optionLabel", True)
+        flags_row.addWidget(self.show_drag_chk)
+        flags_row.addWidget(self.lbl_show_drag)
 
-        self.left_click_color_btn = ColorButton([239, 68, 68, 245])
-        self.mid_click_color_btn = ColorButton([249, 115, 22, 245])
-        self.right_click_color_btn = ColorButton([14, 165, 233, 245])
-        self.wheel_color_btn = ColorButton([132, 204, 22, 245])
-        self.drag_color_btn = ColorButton([244, 114, 182, 245])
+        self.show_drag_trail_chk = self._create_switch_widget(checked=True, parent=ind_card)
+        self.show_drag_trail_chk.toggled.connect(self._on_any_change)
+        self.lbl_show_drag_trail = QLabel("Estela", ind_card)
+        self.lbl_show_drag_trail.setProperty("optionLabel", True)
+        flags_row.addWidget(self.show_drag_trail_chk)
+        flags_row.addWidget(self.lbl_show_drag_trail)
+        flags_row.addStretch(1)
+        ind_vlay.addLayout(flags_row)
+
+        # Panel dividido: colores a la izquierda, vista previa en vivo a la derecha
+        split_lay = QHBoxLayout()
+        split_lay.setSpacing(12)
+
+        colors_grid = QGridLayout()
+        colors_grid.setContentsMargins(0, 0, 0, 0)
+        colors_grid.setSpacing(6)
+
+        self.left_click_color_btn = ColorButton([239, 68, 68, 245], ind_card)
+        self.mid_click_color_btn = ColorButton([249, 115, 22, 245], ind_card)
+        self.right_click_color_btn = ColorButton([14, 165, 233, 245], ind_card)
+        self.wheel_color_btn = ColorButton([132, 204, 22, 245], ind_card)
+        self.drag_color_btn = ColorButton([244, 114, 182, 245], ind_card)
         for b in (
             self.left_click_color_btn,
             self.mid_click_color_btn,
@@ -2530,22 +2879,73 @@ class SettingsWindow(QWidget):
         self.lbl_wheel_col = QLabel("Color de rueda:")
         self.lbl_drag_col = QLabel("Color al arrastrar:")
 
-        ind_grid.addWidget(self.show_indicator_chk, 0, 0)
-        ind_grid.addWidget(self.keep_indicator_chk, 0, 1)
-        ind_grid.addWidget(self.show_drag_chk, 1, 0, 1, 2)
-        ind_grid.addWidget(self.lbl_left_col, 2, 0)
-        ind_grid.addWidget(self.left_click_color_btn, 2, 1)
-        ind_grid.addWidget(self.lbl_mid_col, 3, 0)
-        ind_grid.addWidget(self.mid_click_color_btn, 3, 1)
-        ind_grid.addWidget(self.lbl_right_col, 4, 0)
-        ind_grid.addWidget(self.right_click_color_btn, 4, 1)
-        ind_grid.addWidget(self.lbl_wheel_col, 5, 0)
-        ind_grid.addWidget(self.wheel_color_btn, 5, 1)
-        ind_grid.addWidget(self.lbl_drag_col, 6, 0)
-        ind_grid.addWidget(self.drag_color_btn, 6, 1)
+        rows = (
+            (self.lbl_left_col, self.left_click_color_btn),
+            (self.lbl_mid_col, self.mid_click_color_btn),
+            (self.lbl_right_col, self.right_click_color_btn),
+            (self.lbl_wheel_col, self.wheel_color_btn),
+            (self.lbl_drag_col, self.drag_color_btn),
+        )
+        for r_idx, (lbl, btn) in enumerate(rows):
+            colors_grid.addWidget(lbl, r_idx, 0)
+            colors_grid.addWidget(btn, r_idx, 1)
 
-        layout.addWidget(self.cur_grp)
-        layout.addWidget(self.ind_grp)
+        self.mouse_indicator_preview = MouseIndicatorPreview(ind_card)
+        split_lay.addLayout(colors_grid, 1)
+        split_lay.addWidget(self.mouse_indicator_preview, 0)
+        ind_vlay.addLayout(split_lay)
+
+        self.sec_button_indicator.add_widget(ind_card)
+
+        # --- Grupo principal: Resaltar cursor (agrupa Opciones del aro + Indicador) ---
+        self.cursor_group_card = QFrame(w)
+        self.cursor_group_card.setProperty("subToggleCard", True)
+        master_lay = QVBoxLayout(self.cursor_group_card)
+        master_lay.setContentsMargins(0, 0, 0, 0)
+        master_lay.setSpacing(0)
+
+        master_header = QFrame(self.cursor_group_card)
+        master_header.setProperty("subToggleHeader", True)
+        mh_lay = QHBoxLayout(master_header)
+        mh_lay.setContentsMargins(10, 8, 10, 8)
+        mh_lay.setSpacing(8)
+
+        self.lbl_cursor_master = QLabel(
+            self._tr("mouse.cursor_highlight", "Resaltar cursor", "Cursor Highlight"),
+            master_header,
+        )
+        self.lbl_cursor_master.setProperty("optionLabel", True)
+
+        self.cursor_master_chk = self._create_switch_widget(
+            checked=ch_enabled_init,
+            tooltip=self._tr(
+                "mouse.cursor_master_tooltip",
+                "Enciende o apaga el layout visual completo del cursor y sus indicadores.",
+                "Toggle the full visual cursor layout and indicators.",
+            ),
+            parent=master_header,
+        )
+        self.cursor_master_chk.toggled.connect(self._on_cursor_master_toggled)
+
+        mh_lay.addWidget(self.lbl_cursor_master)
+        mh_lay.addStretch(1)
+        mh_lay.addWidget(self.cursor_master_chk)
+
+        self.cursor_master_body = QWidget(self.cursor_group_card)
+        mb_lay = QVBoxLayout(self.cursor_master_body)
+        mb_lay.setContentsMargins(8, 8, 8, 8)
+        mb_lay.setSpacing(8)
+
+        self.mouse_accordions.add_section(self.sec_cursor_highlight)
+        self.mouse_accordions.add_section(self.sec_button_indicator)
+        self.mouse_accordions.states_changed.connect(self._on_accordions_changed)
+        mb_lay.addWidget(self.mouse_accordions)
+
+        master_lay.addWidget(master_header)
+        master_lay.addWidget(self.cursor_master_body)
+
+
+        layout.addWidget(self.cursor_group_card)
         layout.addStretch(1)
         return w
 
@@ -2791,13 +3191,12 @@ class SettingsWindow(QWidget):
             "Arrastrar cuadro en pantalla...",
             "Drag box on screen...",
         )
-        # Fuerza 2 líneas equilibradas si la traducción no trae '\n'
         if "\n" not in pick_label and " " in pick_label:
             words = pick_label.split()
             mid = max(1, len(words) // 2)
             pick_label = " ".join(words[:mid]) + "\n" + " ".join(words[mid:])
         self.pick_pos_btn.setText(pick_label)
-        
+
         self.lbl_monitor.setText(self._tr("appearance.monitor", "Monitor:", "Monitor:"))
         self.lbl_duration.setText(self._tr("appearance.duration", "Duración (s):", "Duration (s):"))
         self.lbl_anim.setText(self._tr("appearance.animation", "Animación:", "Animation:"))
@@ -2846,9 +3245,9 @@ class SettingsWindow(QWidget):
         self.lbl_color_preset.setText(self._tr("keyboard.color_preset", "Combinación de color:", "Color preset:"))
 
         if getattr(self, "sec_text_layout", None) is not None:
-          self.sec_text_layout.set_title(
-              self._tr("keyboard.text_layout", "Texto y Diseño", "Text & Layout")
-          )
+            self.sec_text_layout.set_title(
+                self._tr("keyboard.text_layout", "Texto y Diseño", "Text & Layout")
+            )
 
         self.lbl_font_size.setText(self._tr("keyboard.font_size", "Tamaño:", "Size:"))
         self.lbl_variant.setText(self._tr("keyboard.variant", "Variante:", "Variant:"))
@@ -2935,10 +3334,43 @@ class SettingsWindow(QWidget):
             self._tr("keyboard.background_enabled", "Fondo habilitado", "Background enabled"),
         )
 
-        self.cur_grp.setTitle(self._tr("mouse.cursor_highlight", "Resaltar Cursor", "Cursor Highlight"))
+        if getattr(self, "lbl_mouse_events", None) is not None:
+            self.lbl_mouse_events.setText(
+                self._tr(
+                    "mouse.mouse_events_enabled",
+                    "Mostrar teclas con eventos del ratón",
+                    "Show mouse event keys",
+                )
+            )
+        if getattr(self, "lbl_cursor_master", None) is not None:
+            self.lbl_cursor_master.setText(
+                self._tr("mouse.cursor_highlight", "Resaltar cursor", "Cursor Highlight")
+            )
+        if getattr(self, "cursor_master_chk", None) is not None:
+            self._set_toggle_text_and_tooltip(
+                self.cursor_master_chk,
+                "",
+                self._tr(
+                    "mouse.cursor_master_tooltip",
+                    "Enciende o apaga el layout visual completo del cursor y sus indicadores.",
+                    "Toggle the full visual cursor layout and indicators.",
+                ),
+            )
+
+        if getattr(self, "sec_cursor_highlight", None) is not None:
+            self.sec_cursor_highlight.set_title(
+                self._tr("mouse.ring_options", "Opciones del aro", "Ring options")
+            )
+        if getattr(self, "lbl_show_clicks", None) is not None:
+            self.lbl_show_clicks.setText(self._tr("mouse.show_clicks", "Animación con clics", "Show clicks"))
+        if getattr(self, "lbl_always_visible", None) is not None:
+            self.lbl_always_visible.setText(
+                self._tr("mouse.always_visible", "Siempre resaltado", "Always visible")
+            )
+
         self._set_toggle_text_and_tooltip(
             self.show_clicks_chk,
-            self._tr("mouse.show_clicks", "Mostrar los clics", "Show clicks"),
+            self._tr("mouse.show_clicks", "Animación con clics", "Show clicks"),
         )
         self._set_toggle_text_and_tooltip(
             self.always_visible_chk,
@@ -2949,20 +3381,38 @@ class SettingsWindow(QWidget):
         self.lbl_cur_transparency.setText(
             self._tr("mouse.cursor_transparency", "Transparencia en reposo (0-1):", "Idle transparency (0-1):")
         )
-        self.ind_grp.setTitle(
-            self._tr("mouse.button_indicator", "Indicador de Botones, Rueda y Arrastre", "Buttons, Wheel & Drag Indicator")
-        )
+
+        if getattr(self, "sec_button_indicator", None) is not None:
+            self.sec_button_indicator.set_title(
+                self._tr(
+                    "mouse.button_indicator",
+                    "Indicador de Botones, Rueda y Arrastre",
+                    "Buttons, Wheel & Drag Indicator",
+                )
+            )
         self._set_toggle_text_and_tooltip(
             self.show_indicator_chk,
-            self._tr("mouse.show_indicator", "Mostrar Indicador", "Show Indicator"),
+            "",
+            self._tr(
+                "mouse.show_indicator_tooltip",
+                "Activa o desactiva los indicadores visuales de botones, rueda y arrastre.",
+                "Enable or disable visual indicators for buttons, wheel and drag.",
+            ),
         )
+        if getattr(self, "lbl_keep_indicator", None) is not None:
+            self.lbl_keep_indicator.setText(
+                self._tr("mouse.keep_indicator", "Siempre resaltado", "Keep Indicator")
+            )
+        if getattr(self, "lbl_show_drag", None) is not None:
+            self.lbl_show_drag.setText(self._tr("mouse.show_drag", "Mostrar acción de Arrastrar", "Drag"))
+
         self._set_toggle_text_and_tooltip(
             self.keep_indicator_chk,
-            self._tr("mouse.keep_indicator", "Mantener Indicador", "Keep Indicator"),
+            self._tr("mouse.keep_indicator", "Siempre resaltado", "Keep Indicator"),
         )
         self._set_toggle_text_and_tooltip(
             self.show_drag_chk,
-            self._tr("mouse.show_drag", "Arrastrar", "Drag"),
+            self._tr("mouse.show_drag", "Mostrar acción de Arrastrar", "Drag"),
         )
         self.lbl_left_col.setText(self._tr("mouse.left_click_color", "Botón izquierdo:", "Left button:"))
         self.lbl_mid_col.setText(self._tr("mouse.middle_click_color", "Botón central:", "Middle button:"))
@@ -3140,7 +3590,36 @@ class SettingsWindow(QWidget):
             self._set_toggle_checked(self.bg_enabled_chk, bool(bg_cfg.get("enabled", False)), emit_signal=False, animate=False)
             self.bg_color_btn.set_rgba(bg_cfg.get("color", [9, 9, 11, 140]))
 
+            if hasattr(self, "mouse_events_chk"):
+                self._set_toggle_checked(
+                    self.mouse_events_chk,
+                    bool(ms.get("mouse_events_enabled", True)),
+                    emit_signal=False,
+                    animate=False,
+                )
+
             ch_cfg = ms.get("cursor_highlight", {})
+            ch_enabled = bool(ch_cfg.get("enabled", True))
+            ring_enabled = bool(ch_cfg.get("ring_enabled", True))
+            if hasattr(self, "cursor_master_chk"):
+                self._set_toggle_checked(
+                    self.cursor_master_chk,
+                    ch_enabled,
+                    emit_signal=False,
+                    animate=False,
+                )
+            if hasattr(self, "cursor_highlight_enabled_chk"):
+                self._set_toggle_checked(
+                    self.cursor_highlight_enabled_chk,
+                    ring_enabled,
+                    emit_signal=False,
+                    animate=False,
+                )
+            if getattr(self, "sec_cursor_highlight", None) is not None:
+                self.sec_cursor_highlight.set_condition_enabled(
+                    ring_enabled and ch_enabled, collapse_when_disabled=True
+                )
+
             self._set_toggle_checked(self.show_clicks_chk, bool(ch_cfg.get("show_clicks", True)), emit_signal=False, animate=False)
             self._set_toggle_checked(self.always_visible_chk, bool(ch_cfg.get("always_visible", False)), emit_signal=False, animate=False)
             self.cursor_radius_spin.setValue(int(ch_cfg.get("radius", 24)))
@@ -3153,14 +3632,28 @@ class SettingsWindow(QWidget):
 
             bi_cfg = ms.get("button_indicator", {})
             show_ind = bool(bi_cfg.get("show_indicator", True))
+            keep_ind_cfg = bool(bi_cfg.get("keep_indicator", False))
+            self._saved_keep_indicator = None if show_ind else keep_ind_cfg
             self._set_toggle_checked(self.show_indicator_chk, show_ind, emit_signal=False, animate=False)
             self._set_toggle_checked(
                 self.keep_indicator_chk,
-                bool(bi_cfg.get("keep_indicator", False)) and show_ind,
+                keep_ind_cfg and show_ind,
                 emit_signal=False,
                 animate=False,
             )
+
+            sec_ind = getattr(self, "sec_button_indicator", None)
+            if sec_ind is not None:
+                sec_ind.set_condition_enabled(show_ind, collapse_when_disabled=True)
+
             self._set_toggle_checked(self.show_drag_chk, bool(bi_cfg.get("show_drag", True)), emit_signal=False, animate=False)
+            if hasattr(self, "show_drag_trail_chk"):
+                self._set_toggle_checked(
+                    self.show_drag_trail_chk,
+                    bool(bi_cfg.get("show_drag_trail", True)),
+                    emit_signal=False,
+                    animate=False,
+                )
             self.left_click_color_btn.set_rgba(bi_cfg.get("left_click_color", [239, 68, 68, 245]))
             self.mid_click_color_btn.set_rgba(bi_cfg.get("middle_click_color", [249, 115, 22, 245]))
             self.right_click_color_btn.set_rgba(bi_cfg.get("right_click_color", [14, 165, 233, 245]))
@@ -3178,9 +3671,13 @@ class SettingsWindow(QWidget):
                     self.appearance_accordions.apply_states(accordions_cfg)
                 if hasattr(self, "keyboard_accordions") and self.keyboard_accordions is not None:
                     self.keyboard_accordions.apply_states(accordions_cfg)
+                if hasattr(self, "mouse_accordions") and self.mouse_accordions is not None:
+                    self.mouse_accordions.apply_states(accordions_cfg)
 
             self._update_dependent_states()
             self._apply_window_theme()
+            if hasattr(self, "_sync_mouse_preview"):
+                self._sync_mouse_preview()
         finally:
             self._syncing_ui = False
 
@@ -3190,6 +3687,65 @@ class SettingsWindow(QWidget):
         self.history_orient_combo.setEnabled(hist_on)
         self.history_count_spin.setEnabled(hist_on)
 
+        # 1) "Mostrar teclas con eventos del ratón" NO afecta a cursor_group_card ni a mouse_accordions.
+        master_toggle = getattr(self, "cursor_master_chk", None)
+        master_on = bool(master_toggle.isChecked()) if master_toggle is not None else True
+
+        master_body = getattr(self, "cursor_master_body", None)
+        if master_body is not None:
+            master_body.setEnabled(master_on)
+            master_body.setVisible(master_on)
+        if getattr(self, "mouse_accordions", None) is not None:
+            self.mouse_accordions.setEnabled(master_on)
+            self.mouse_accordions.setVisible(master_on)
+
+        # 2) Subsección: Opciones del aro (solo gobierna el aro; nunca apaga el bloque 3)
+        ch_toggle = getattr(self, "cursor_highlight_enabled_chk", None)
+        ch_on = bool(ch_toggle.isChecked()) if ch_toggle is not None else True
+        ring_on = ch_on and master_on
+        sec_ch = getattr(self, "sec_cursor_highlight", None)
+        if sec_ch is not None:
+            sec_ch.set_condition_enabled(ring_on, collapse_when_disabled=True)
+        for w_ctrl in (
+            self.show_clicks_chk,
+            self.always_visible_chk,
+            self.cursor_radius_spin,
+            self.cursor_color_btn,
+            self.cursor_transparency_slider,
+        ):
+            if w_ctrl is not None:
+                w_ctrl.setEnabled(ring_on)
+
+
+        # 3) Subsección: Indicador de Botones, Rueda y Arrastre
+        show_ind = self.show_indicator_chk.isChecked()
+        ind_effective = show_ind and master_on
+        sec_ind = getattr(self, "sec_button_indicator", None)
+        if sec_ind is not None:
+            sec_ind.set_condition_enabled(ind_effective, collapse_when_disabled=True)
+        self.keep_indicator_chk.setEnabled(ind_effective)
+        self.show_drag_chk.setEnabled(ind_effective)
+        if hasattr(self, "show_drag_trail_chk"):
+            self.show_drag_trail_chk.setEnabled(ind_effective)
+        for btn in (
+            self.left_click_color_btn,
+            self.mid_click_color_btn,
+            self.right_click_color_btn,
+            self.wheel_color_btn,
+            self.drag_color_btn,
+        ):
+            btn.setEnabled(ind_effective)
+        if not show_ind:
+            if self._saved_keep_indicator is None:
+                self._saved_keep_indicator = self.keep_indicator_chk.isChecked()
+            if self.keep_indicator_chk.isChecked():
+                self._set_toggle_checked(self.keep_indicator_chk, False, emit_signal=False, animate=False)
+        elif self._saved_keep_indicator is not None:
+            restore_val = self._saved_keep_indicator
+            self._saved_keep_indicator = None
+            self._set_toggle_checked(self.keep_indicator_chk, restore_val, emit_signal=False, animate=False)
+
+        # Teclado (sin cambios)
         grad_on = self.gradient_chk.isChecked()
         if hasattr(self, "grad_content"):
             self.grad_content.setVisible(grad_on)
@@ -3216,11 +3772,6 @@ class SettingsWindow(QWidget):
         if hasattr(self, "bg_content"):
             self.bg_content.setVisible(bg_on)
         self.bg_color_btn.setEnabled(bg_on)
-
-        show_ind = self.show_indicator_chk.isChecked()
-        self.keep_indicator_chk.setEnabled(show_ind)
-        if not show_ind and self.keep_indicator_chk.isChecked():
-            self._set_toggle_checked(self.keep_indicator_chk, False, emit_signal=False, animate=False)
 
     def _on_key_style_changed(self, style_key: Any = None) -> None:
         if self._syncing_ui:
@@ -3524,13 +4075,32 @@ class SettingsWindow(QWidget):
 
         show_ind = self.show_indicator_chk.isChecked()
         ms["button_indicator"]["show_indicator"] = show_ind
-        ms["button_indicator"]["keep_indicator"] = self.keep_indicator_chk.isChecked() and show_ind
+        if show_ind:
+            ms["button_indicator"]["keep_indicator"] = self.keep_indicator_chk.isChecked()
+        elif self._saved_keep_indicator is not None:
+            ms["button_indicator"]["keep_indicator"] = bool(self._saved_keep_indicator)
         ms["button_indicator"]["show_drag"] = self.show_drag_chk.isChecked()
+
+        if hasattr(self, "show_drag_trail_chk"):
+            ms["button_indicator"]["show_drag_trail"] = self.show_drag_trail_chk.isChecked()
         ms["button_indicator"]["left_click_color"] = self.left_click_color_btn.rgba()
         ms["button_indicator"]["middle_click_color"] = self.mid_click_color_btn.rgba()
         ms["button_indicator"]["right_click_color"] = self.right_click_color_btn.rgba()
         ms["button_indicator"]["wheel_color"] = self.wheel_color_btn.rgba()
         ms["button_indicator"]["drag_color"] = self.drag_color_btn.rgba()
+        ms["mouse_events_enabled"] = self.mouse_events_chk.isChecked()
+        ch_enabled = (
+            self.cursor_master_chk.isChecked()
+            if hasattr(self, "cursor_master_chk")
+            else True
+        )
+        ring_enabled = (
+            self.cursor_highlight_enabled_chk.isChecked()
+            if hasattr(self, "cursor_highlight_enabled_chk")
+            else True
+        )
+        ms["cursor_highlight"]["enabled"] = ch_enabled
+        ms["cursor_highlight"]["ring_enabled"] = ring_enabled
 
         return cfg
 
@@ -3558,6 +4128,52 @@ class SettingsWindow(QWidget):
                 self.sec_shortcut_filter.set_expanded(True)
         self._update_dependent_states()
         self._on_any_change()
+
+    def _on_show_indicator_toggled(self, checked: bool) -> None:
+        """Contraer/inhabilitar o expandir/habilitar el acordeón del indicador de ratón."""
+        sec = getattr(self, "sec_button_indicator", None)
+        if sec is not None:
+            sec.set_condition_enabled(bool(checked), collapse_when_disabled=True)
+            if checked and not sec.is_expanded():
+                sec.set_expanded(True)
+        self._update_dependent_states()
+        self._on_any_change()
+
+    def _on_cursor_master_toggled(self, checked: bool) -> None:
+        """Activa/desactiva el grupo visual de Resaltar cursor sin tocar mouse_events_enabled."""
+        if self._syncing_ui:
+            return
+        self._update_dependent_states()
+        self._on_any_change()
+
+    def _on_cursor_highlight_toggled(self, checked: bool) -> None:
+        sec = getattr(self, "sec_cursor_highlight", None)
+        if sec is not None:
+            sec.set_condition_enabled(bool(checked), collapse_when_disabled=True)
+            if checked and not sec.is_expanded():
+                sec.set_expanded(True)
+        self._update_dependent_states()
+        self._on_any_change()
+
+    def _sync_mouse_preview(self) -> None:
+        preview = getattr(self, "mouse_indicator_preview", None)
+        if preview is None:
+            return
+        shape = self.mouse_shape_combo.currentData() if hasattr(self, "mouse_shape_combo") else "circle"
+        variant = self.mouse_variant_combo.currentData() if hasattr(self, "mouse_variant_combo") else "none"
+        ring_col = rgba_to_qcolor(self.cursor_color_btn.rgba()) if hasattr(self, "cursor_color_btn") else QColor(56, 189, 248, 220)
+        preview.set_state(
+            shape=str(shape or "circle"),
+            variant=str(variant or "none"),
+            ring_color=ring_col,
+            colors={
+                "left": rgba_to_qcolor(self.left_click_color_btn.rgba()),
+                "middle": rgba_to_qcolor(self.mid_click_color_btn.rgba()),
+                "right": rgba_to_qcolor(self.right_click_color_btn.rgba()),
+                "wheel": rgba_to_qcolor(self.wheel_color_btn.rgba()),
+                "drag": rgba_to_qcolor(self.drag_color_btn.rgba()),
+            },
+        )
 
     def _on_accordions_changed(self, states: Dict[str, bool]) -> None:
         """Persiste el estado abierto/cerrado de los acordeones en config['ui']['accordions']."""
