@@ -75,7 +75,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "text": {
             "font_size": 24,
             "variant": "contracted",  # "full" | "contracted" | "icons_only"
-            "color": [244, 244, 245, 255],
+            "color": [249, 216, 1, 200],
         },
         "layout": {
             "show_icons": True,
@@ -84,17 +84,17 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "colors": {
             "highlight_modifiers": True,
             "gradient_enabled": False,
-            "normal_primary": [39, 39, 42, 255],
-            "normal_secondary": [24, 24, 27, 255],
-            "modifier_primary": [30, 58, 138, 255],
-            "modifier_secondary": [23, 37, 84, 255],
+            "normal_primary": [64, 64, 64, 240],
+            "normal_secondary": [33, 33, 33, 245],
+            "modifier_primary": [56, 132, 255, 250],
+            "modifier_secondary": [0, 0, 0, 250],
         },
         "border": {
             "enabled": True,
             "width": 2.0,
             "radius": 18.0,
-            "color": [113, 113, 122, 255],
-            "modifier_color": [96, 165, 250, 255],
+            "color": [68, 68, 68, 255],
+            "modifier_color": [57, 57, 57, 255],
         },
         "background": {
             "enabled": True,
@@ -244,6 +244,10 @@ def _clamp_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
     if keyboard.get("key_style") not in ("pbt", "laptop", "low_profile", "simple", "master_key"):
         keyboard["key_style"] = "simple"
+
+    preset_name = keyboard.get("color_preset")
+    if not isinstance(preset_name, str) or not preset_name.strip():
+        keyboard["color_preset"] = DEFAULT_CONFIG["keyboard"]["color_preset"]
 
     if keyboard.get("gradient_direction") not in ("horizontal", "vertical", "diagonal"):
         keyboard["gradient_direction"] = "vertical"

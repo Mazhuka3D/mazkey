@@ -47,14 +47,14 @@ class ThemePalette:
         }
 
 
-ABOUT_FIXED_PALETTE: Dict[str, str] = {
-    "bg_primary": "#141518",
-    "bg_card": "#1B1D21",
-    "border_group": "rgba(249, 216, 1, 55)",
-    "accent": "#F9D801",
-    "text_primary": "#F4F4F5",
-    "text_muted": "#A1A1AA",
-}
+#ABOUT_FIXED_PALETTE: Dict[str, str] = {
+#    "bg_primary": "#141518",
+#    "bg_card": "#1B1D21",
+#    "border_group": "rgba(249, 216, 1, 55)",
+#    "accent": "#F9D801",
+#    "text_primary": "#F4F4F5",
+#    "text_muted": "#A1A1AA",
+#}
 
 
 THEME_PRESETS: Dict[str, Dict[str, ThemePalette]] = {

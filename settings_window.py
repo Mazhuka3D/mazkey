@@ -2,11 +2,12 @@
 
 import sys
 import math
+import os
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSignalBlocker, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QGuiApplication, QPolygonF
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSignalBlocker, Qt, QUrl, Signal, QSize
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QGuiApplication, QPolygonF, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -21,12 +22,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QSlider,
     QSpinBox,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -61,20 +64,11 @@ except ImportError:
 
 try:
     from ui.themes import (
-        ABOUT_FIXED_PALETTE,
         THEME_PRESETS,
         build_settings_qss,
         resolve_theme,
     )
 except ImportError:
-    ABOUT_FIXED_PALETTE = {
-        "bg_primary": "#141518",
-        "bg_card": "#1B1D21",
-        "border_group": "rgba(249, 216, 1, 55)",
-        "accent": "#F9D801",
-        "text_primary": "#F4F4F5",
-        "text_muted": "#A1A1AA",
-    }
     THEME_PRESETS = {
         "mazhuka_studio": None,
         "studio_slate": None,
@@ -173,6 +167,24 @@ def _ensure_spin_arrow_svgs(color_hex: str) -> tuple[str, str]:
 
     return up_path.replace("\\", "/"), down_path.replace("\\", "/")
 
+def _load_tinted_svg_icon(svg_path: str, color_hex: str, size: int = 18) -> QIcon:
+    """Carga un SVG y lo tiñe al color especificado para adaptarse al tema activo."""
+    if not os.path.exists(svg_path):
+        return QIcon()
+    base_icon = QIcon(svg_path)
+    pixmap = base_icon.pixmap(QSize(size, size))
+    if pixmap.isNull():
+        return QIcon()
+    tinted = QPixmap(pixmap.size())
+    tinted.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(tinted)
+    try:
+        painter.drawPixmap(0, 0, pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(tinted.rect(), QColor(color_hex))
+    finally:
+        painter.end()
+    return QIcon(tinted)
 
 # ---------------- Controles numéricos con arrastre ----------------
 class ScrubSpinBox(QSpinBox):
@@ -1173,6 +1185,23 @@ class SettingsWindow(QWidget):
     def _about_label_text(self) -> str:
         return self._tr("tabs.about", "Acerca de", "About")
 
+    def _refresh_community_icons(self, fg_hex: str) -> None:
+            base_dir = os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "assets", "icons", "community"
+            )
+            mapping = (
+                ("discord_btn", "discord.svg"),
+                ("github_btn", "github.svg"),
+                ("youtube_btn", "youtube.svg"),
+            )
+            for attr, filename in mapping:
+                btn = getattr(self, attr, None)
+                if btn is None:
+                    continue
+                icon = _load_tinted_svg_icon(os.path.join(base_dir, filename), fg_hex, size=28)
+                btn.setIcon(icon)
+                btn.setIconSize(QSize(28, 28))
+
     def _bind_scrub_label(self, label: QLabel, control: Any) -> None:
         """Activa el scrub desde la etiqueta si el control expone attach_scrub_label."""
         if control is not None and hasattr(control, "attach_scrub_label"):
@@ -1434,25 +1463,27 @@ class SettingsWindow(QWidget):
         right_lay.addWidget(self.stack, 1)
 
         footer_bar = QHBoxLayout()
-        self.scrub_hint_label = QLabel(
-            "Arrastra en valores para ajustar (Shift = precisión fina); clic simple para escribir."
-        )
-        self.scrub_hint_label.setFont(QFont("Segoe UI", 10.5))
-        self.scrub_hint_label.setObjectName("scrub_hint_label")
+        footer_bar.setSpacing(8)
 
-        self.footer_version_lbl = QLabel(f"v{APP_VERSION_SHORT}")
-        self.footer_version_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
-        self.footer_version_lbl.setObjectName("footer_version_lbl")
+        self.reset_all_btn = QPushButton("Restablecer todo")
+        self.reset_all_btn.setFont(QFont("Segoe UI", 10.5, QFont.Weight.DemiBold))
+        self.reset_all_btn.setObjectName("reset_all_btn")
+        self.reset_all_btn.setToolTip("Restablece toda la configuración a los valores por defecto.")
+        self.reset_all_btn.clicked.connect(self._on_reset_all_config)
 
-        self.reset_tab_btn = QPushButton("Revertir a valores por defecto")
+        self.reset_tab_btn = QPushButton("Restablecer pestaña")
         self.reset_tab_btn.setFont(QFont("Segoe UI", 10.5, QFont.Weight.DemiBold))
         self.reset_tab_btn.setObjectName("reset_tab_btn")
         self.reset_tab_btn.clicked.connect(self._on_reset_current_tab)
 
-        footer_bar.addWidget(self.scrub_hint_label)
+        self.footer_version_lbl = QLabel(f"MazKey v{APP_VERSION_SHORT}")
+        self.footer_version_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        self.footer_version_lbl.setObjectName("footer_version_lbl")
+
+        footer_bar.addWidget(self.reset_all_btn)
+        footer_bar.addWidget(self.reset_tab_btn)
         footer_bar.addStretch(1)
         footer_bar.addWidget(self.footer_version_lbl)
-        footer_bar.addWidget(self.reset_tab_btn)
         right_lay.addLayout(footer_bar)
 
         body_lay.addWidget(self.content_panel, 1)
@@ -1490,8 +1521,12 @@ class SettingsWindow(QWidget):
         if btn and not btn.isChecked():
             btn.setChecked(True)
         self.stack.setCurrentIndex(self.page_map[tab_key])
-        self.reset_tab_btn.setVisible(tab_key != "about")
+        is_about = tab_key == "about"
+        self.reset_tab_btn.setVisible(not is_about)
+        if hasattr(self, "reset_all_btn"):
+            self.reset_all_btn.setVisible(not is_about)
         self._refresh_tab_buttons_theme()
+        self._refresh_reset_tab_label(tab_key)
 
     def _refresh_tab_buttons_theme(self) -> None:
         if self._active_palette is not None:
@@ -1516,6 +1551,33 @@ class SettingsWindow(QWidget):
             if page_idx == idx:
                 return k
         return "general"
+
+    def _tab_display_name(self, tab_key: str) -> str:
+        labels = {
+            "general": self._tr("tabs.general", "General", "General"),
+            "appearance": self._tr("tabs.appearance", "Apariencia", "Appearance"),
+            "keyboard": self._tr("tabs.keyboard", "Teclado", "Keyboard"),
+            "mouse": self._tr("tabs.mouse", "Ratón", "Mouse"),
+            "about": self._about_label_text(),
+        }
+        return labels.get(tab_key, tab_key.capitalize())
+
+    def _refresh_reset_tab_label(self, tab_key: Optional[str] = None) -> None:
+        key = tab_key or self._current_tab_key()
+        tab_name = self._tab_display_name(key)
+        template = self._tr(
+            "common.reset_tab_named",
+            "Restablecer {tab}",
+            "Reset {tab}",
+        )
+        self.reset_tab_btn.setText(template.format(tab=tab_name))
+        self.reset_tab_btn.setToolTip(
+            self._tr(
+                "common.reset_tab_named_tooltip",
+                "Restablece solo los ajustes de la pestaña {tab} a sus valores por defecto.",
+                "Reset only the {tab} tab settings to their default values.",
+            ).format(tab=tab_name)
+        )
 
     def _configure_opaque_combos(self, popup_bg: str, popup_fg: str, sel_bg: str, sel_fg: str = "#FFFFFF") -> None:
         for combo in self.findChildren(QComboBox):
@@ -1746,7 +1808,8 @@ class SettingsWindow(QWidget):
                 margin: -5px 0;
                 border-radius: 8px;
             }}
-            QFrame#ContentPanel QPushButton {{
+            QFrame#ContentPanel QPushButton,
+            QFrame#ContentPanel QToolButton {{
                 color: {fg};
                 font-size: 10.5pt;
                 background-color: {input_bg};
@@ -1755,24 +1818,27 @@ class SettingsWindow(QWidget):
                 padding: 6px 12px;
                 font-weight: 600;
             }}
+            QFrame#ContentPanel QToolButton {{
+                padding-top: 8px;
+                padding-bottom: 6px;
+            }}
             QFrame#ContentPanel QPushButton[dashedPicker="true"] {{
-              background-color: {hover_bg};
-              color: {fg};
-              border: 1.5px dashed {accent};
-              border-radius: 7px;
-              padding: 6px 8px;
-              line-height: 1.2;
-          }}
-          QFrame#ContentPanel QPushButton[dashedPicker="true"]:hover {{
-              background-color: {input_bg};
-              border-style: solid;
-          }}
-          QFrame#ContentPanel QPushButton[dashedPicker="true"]:pressed {{
-              background-color: {sel_bg};
-              color: {sel_fg};
-              border-style: solid;
-          }}
-            QFrame#ContentPanel QPushButton:hover {{ border-color: {border_col}; background-color: {hover_bg}; }}
+                background-color: {hover_bg};
+                color: {fg};
+                border: 1.5px dashed {accent};
+                border-radius: 7px;
+                padding: 6px 8px;
+                line-height: 1.2;
+            }}
+            QFrame#ContentPanel QPushButton[dashedPicker="true"]:hover {{
+                background-color: {input_bg};
+                border-style: solid;
+            }}
+            QFrame#ContentPanel QPushButton[dashedPicker="true"]:pressed {{
+                background-color: {sel_bg};
+                color: {sel_fg};
+                border-style: solid;
+            }}
             QFrame#ContentPanel QPushButton#reset_tab_btn {{
                 color: {fg};
                 font-size: 10.5pt;
@@ -1782,8 +1848,29 @@ class SettingsWindow(QWidget):
                 padding: 6px 12px;
                 font-weight: 600;
             }}
-            QFrame#ContentPanel QPushButton#reset_tab_btn:hover {{ border-color: {border_col}; background-color: {hover_bg}; }}
-            QFrame#ContentPanel QLabel#scrub_hint_label,
+            QFrame#ContentPanel QPushButton#reset_tab_btn:hover {{
+                border-color: {border_col};
+                background-color: {hover_bg};
+            }}
+            QFrame#ContentPanel QPushButton#reset_all_btn {{
+                color: {fg};
+                font-size: 10.5pt;
+                background-color: {input_bg};
+                border: 1px solid {border_subtle};
+                border-radius: 7px;
+                padding: 6px 12px;
+                font-weight: 600;
+            }}
+            QFrame#ContentPanel QPushButton#reset_all_btn:hover {{
+                color: #F59E0B;
+                border-color: rgba(245, 158, 11, 175);
+                background-color: rgba(245, 158, 11, 24);
+            }}
+            QFrame#ContentPanel QPushButton#reset_all_btn:pressed {{
+                color: #FBBF24;
+                border-color: rgba(245, 158, 11, 220);
+                background-color: rgba(245, 158, 11, 42);
+            }}
             QFrame#ContentPanel QLabel#footer_version_lbl {{ color: {muted}; font-size: 10pt; }}
             {extra_qss}
             """
@@ -1846,7 +1933,7 @@ class SettingsWindow(QWidget):
         if hasattr(self, "about_title_lbl"):
             self.about_title_lbl.setStyleSheet(
                 "font-size: 28pt; font-weight: 800; "
-                "background: transparent; border: none; margin-top: 6px;"
+                "background: transparent; border: none; margin-top: 0px;"
             )
         if hasattr(self, "about_ver_lbl"):
             self.about_ver_lbl.setStyleSheet(
@@ -1857,6 +1944,13 @@ class SettingsWindow(QWidget):
             lbl = getattr(self, lbl_attr, None)
             if lbl is not None:
                 lbl.setFrameShape(QFrame.Shape.NoFrame)
+
+        for lbl_attr in ("about_desc_lbl", "about_dev_lbl", "about_comm_lbl"):
+            lbl = getattr(self, lbl_attr, None)
+            if lbl is not None:
+                lbl.setFrameShape(QFrame.Shape.NoFrame)
+
+        self._refresh_community_icons(fg)
 
         self._configure_opaque_combos(popup_bg, popup_fg, sel_bg, sel_fg)
         self._sync_mouse_preview()
@@ -2953,12 +3047,13 @@ class SettingsWindow(QWidget):
         w = QWidget()
         w.setObjectName("AboutTab")
         layout = QVBoxLayout(w)
-        layout.setSpacing(14)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
         hero_box = QWidget()
         hero_lay = QVBoxLayout(hero_box)
-        hero_lay.setContentsMargins(0, 18, 0, 14)
-        hero_lay.setSpacing(14)
+        hero_lay.setContentsMargins(0, 6, 0, 4)
+        hero_lay.setSpacing(6)
         hero_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.about_logo = MazKeyLogoWidget()
@@ -2999,11 +3094,18 @@ class SettingsWindow(QWidget):
         comm_btns_lay = QHBoxLayout()
         comm_btns_lay.setSpacing(8)
 
-        self.discord_btn = QPushButton("Discord")
-        self.github_btn = QPushButton("GitHub")
-        self.youtube_btn = QPushButton("YouTube")
+        self.discord_btn = QToolButton()
+        self.github_btn = QToolButton()
+        self.youtube_btn = QToolButton()
 
-        for btn in (self.discord_btn, self.github_btn, self.youtube_btn):
+        for btn, label in (
+            (self.discord_btn, "Discord"),
+            (self.github_btn, "GitHub"),
+            (self.youtube_btn, "YouTube"),
+        ):
+            btn.setText(label)
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            btn.setMinimumHeight(76)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -3076,14 +3178,15 @@ class SettingsWindow(QWidget):
         self.tab_buttons["mouse"].set_label_text(self._tr("tabs.mouse", "Ratón", "Mouse"))
         self.about_btn.set_label_text(self._about_label_text())
 
-        self.reset_tab_btn.setText(
-            self._tr("common.reset_tab", "Revertir a valores por defecto", "Reset to defaults")
+        self._refresh_reset_tab_label()
+        self.reset_all_btn.setText(
+            self._tr("common.reset_all", "Restablecer todo", "Reset all")
         )
-        self.scrub_hint_label.setText(
+        self.reset_all_btn.setToolTip(
             self._tr(
-                "common.scrub_hint",
-                "Arrastra en valores para ajustar (Shift = precisión fina); clic simple para escribir.",
-                "Drag values to adjust (Shift = fine precision); click to type.",
+                "common.reset_all_tooltip",
+                "Restablece toda la configuración de MazKey a sus valores por defecto.",
+                "Reset all MazKey settings to their default values.",
             )
         )
 
@@ -3551,7 +3654,16 @@ class SettingsWindow(QWidget):
                 s_idx = self.key_style_combo.findData(key_style)
                 self.key_style_combo.setCurrentIndex(max(0, s_idx))
 
-            p_idx = self.preset_combo.findData(kb.get("color_preset", "Mazhuka"))
+            saved_preset = kb.get("color_preset")
+            matched_preset = saved_preset if saved_preset in COLOR_PRESETS else None
+            if matched_preset is None:
+                cur_norm = self.norm_pri_btn.rgba()
+                cur_txt = self.text_color_btn.rgba()
+                for name, pal in COLOR_PRESETS.items():
+                    if pal.get("normal_primary") == cur_norm and pal.get("text_color") == cur_txt:
+                        matched_preset = name
+                        break
+            p_idx = self.preset_combo.findData(matched_preset or "Mazhuka")
             self.preset_combo.setCurrentIndex(max(0, p_idx))
 
             t_cfg = kb.get("text", {})
@@ -4246,6 +4358,38 @@ class SettingsWindow(QWidget):
             self.load_from_config()
             self.i18n.set_language(self.cfg_mgr.config["general"].get("language", "system"))
             self.config_changed.emit(self.cfg_mgr.config)
+
+    def _on_reset_all_config(self) -> None:
+        title = self._tr("common.reset_all_title", "Restablecer configuración", "Reset settings")
+        msg = self._tr(
+            "common.reset_all_confirm",
+            "¿Seguro que quieres revertir TODOS los ajustes a sus valores por defecto?\n"
+            "Esta acción no se puede deshacer.",
+            "Are you sure you want to revert ALL settings to their default values?\n"
+            "This action cannot be undone.",
+        )
+
+        reply = QMessageBox.question(
+            self,
+            title,
+            msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        if hasattr(self.cfg_mgr, "reset_all") and callable(self.cfg_mgr.reset_all):
+            self.cfg_mgr.reset_all(save_immediately=False)
+        else:
+            for tab_key in ("general", "appearance", "keyboard", "mouse"):
+                if hasattr(self.cfg_mgr, "reset_tab"):
+                    self.cfg_mgr.reset_tab(tab_key, save_immediately=False)
+
+        self.cfg_mgr.save()
+        self.load_from_config()
+        self.i18n.set_language(self.cfg_mgr.config.get("general", {}).get("language", "system"))
+        self.config_changed.emit(self.cfg_mgr.config)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
